@@ -192,7 +192,8 @@ For each incoming HTTP request@comma{} http-server calls your request handler wi
  :query QUERY
  :headers HEADERS
  :body BODY
- :connection CONNECTION)
+ :connection CONNECTION
+ :id ID)
 @end lisp
 
 @code{:method} is a symbol such as @code{GET}@comma{} @code{POST}@comma{} @code{PUT}@comma{} @code{DELETE}@comma{} @code{HEAD} or @code{PATCH}. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE and PATCH requests. CONNECT@comma{} OPTIONS and TRACE are rejected automatically with @code{501 Not Implemented}.
@@ -212,6 +213,8 @@ For each incoming HTTP request@comma{} http-server calls your request handler wi
 http-server supports both fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked) request bodies.
 
 @code{:connection} is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual} for details on network processes.
+
+@code{:id} is the number of the request on its connection@comma{} counting from 1. A persistent connection carries several requests one after another@comma{} so @code{:connection} and @code{:id} together identify the request.
 
 @node Responses
 @chapter Responses

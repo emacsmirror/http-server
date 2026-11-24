@@ -251,13 +251,15 @@ SEND-RESPONSE) and must (funcall SEND-RESPONSE RESPONSE) exactly once to
 send RESPONSE asynchronously.
 
 In both cases, REQUEST is a plist (:method METHOD :path PATH :query
-QUERY :headers HEADERS :body BODY :connection CONNECTION).  METHOD is
-the request method as a symbol such as \\='GET or \\='POST.  PATH and
-QUERY are the path and query components of the request target as decoded
-multibyte strings.  HEADERS is an alist of (NAME . VALUE) header fields
-where NAME is a symbol such as \\='Content-Type and VALUE is a string.
-BODY is a unibyte string without any decoding applied.  CONNECTION is
-the network connection to the client, see info node `(elisp)Network'.
+QUERY :headers HEADERS :body BODY :connection CONNECTION :id ID).
+METHOD is the request method as a symbol such as \\='GET or \\='POST.
+PATH and QUERY are the path and query components of the request target
+as decoded multibyte strings.  HEADERS is an alist of (NAME . VALUE)
+header fields where NAME is a symbol such as \\='Content-Type and VALUE
+is a string.  BODY is a unibyte string without any decoding applied.
+CONNECTION is the network connection to the client, see info node
+`(elisp)Network'.  ID is the number of the request on CONNECTION,
+counting from 1, so that together they identify the request.
 
 Similarly in both cases, RESPONSE is a plist (:status STATUS :headers
 HEADERS :body BODY) where all entries are optional.  STATUS is the
@@ -568,9 +570,10 @@ until the current one has been processed."
 
            ;; Structuring succeeded
            (request
-            (let ((request-id (http-server--begin-response
-                               proc (http-server--connection-close-p
-                                     (plist-get request :headers)))))
+            (let* ((request-id (http-server--begin-response
+                                proc (http-server--connection-close-p
+                                      (plist-get request :headers))))
+                   (request (plist-put request :id request-id)))
               ;; Any request could be an Upgrade request, so check that first
               (if-let* ((on-upgrade (process-get proc :on-upgrade))
                         ((alist-get 'Upgrade (plist-get request :headers))))

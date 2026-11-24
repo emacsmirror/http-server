@@ -115,7 +115,8 @@ For each incoming HTTP request, http-server calls your request handler with the 
    :query QUERY
    :headers HEADERS
    :body BODY
-   :connection CONNECTION)
+   :connection CONNECTION
+   :id ID)
 #+end_src
 
 ~:method~ is a symbol such as ~GET~, ~POST~, ~PUT~, ~DELETE~, ~HEAD~ or ~PATCH~. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET, HEAD, POST, PUT, DELETE and PATCH requests. CONNECT, OPTIONS and TRACE are rejected automatically with ~501 Not Implemented~.
@@ -135,6 +136,8 @@ For each incoming HTTP request, http-server calls your request handler with the 
 http-server supports both fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked) request bodies.
 
 ~:connection~ is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @@texinfo:@ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual}@@ for details on network processes.
+
+~:id~ is the number of the request on its connection, counting from 1. A persistent connection carries several requests one after another, so ~:connection~ and ~:id~ together identify the request.
 
 * Responses
 #+cindex: response plist

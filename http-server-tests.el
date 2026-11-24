@@ -678,6 +678,20 @@ xyz\r
                                (raw-response conn "GET /second HTTP/1.1\r\nHost: x\r\n\r\n")))
       (should-not (raw-closed-p conn)))))
 
+(ert-deftest http-server-numbers-requests-per-connection ()
+  (let (ids)
+    (with-server server (http-server-start
+                         :on-request (lambda (request)
+                                       (push (plist-get request :id) ids)
+                                       '(:status OK))
+                         :log-level 'trace)
+      (with-raw-connection conn server
+        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+      (with-raw-connection conn server
+        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))
+    (should (equal (nreverse ids) '(1 2 1)))))
+
 (ert-deftest http-server-keeps-connection-alive-for-async-handlers ()
   (with-server server (http-server-start
                        :on-request (lambda (request send-response)
