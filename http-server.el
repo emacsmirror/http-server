@@ -3,7 +3,7 @@
 ;; Author: Marten Lienen <ml@martenlienen.com>
 ;; URL: https://codeberg.org/martenlienen/http-server.el
 ;; Keywords: comm
-;; Package-Version: 0.1.0
+;; Package-Version: 0.2.0
 ;; Package-Requires: ((emacs "30.1"))
 
 ;;; License
