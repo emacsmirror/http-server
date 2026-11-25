@@ -65,9 +65,9 @@ Stop it with:
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 
-  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE PROC REQUEST SEND-RESPONSE)~ whenever a request contains an ~Upgrade~ header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Use ~http-server-ws-on-upgrade~ from ~http-server-ws.el~ to create a WebSocket upgrade handler. See [[*WebSockets]].
+  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE PROC REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Use ~http-server-ws-on-upgrade~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
 
-  LOG-BUFFER controls where log messages go. If not given, a buffer named ~*NAME*~ is created automatically. Set LOG-BUFFER to ~nil~ explicitly to disable logging. See [[*Logging]].
+  LOG-BUFFER controls where log messages go. If not given, a buffer named =*NAME*= is created automatically. Set LOG-BUFFER to ~nil~ explicitly to disable logging. See [[*Logging]].
 
   LOG-LEVEL sets the server log level and must be one of ~trace~, ~debug~, ~info~, ~warning~, ~error~ or ~nil~. If it is ~nil~, logging happens according to ~http-server-log-level~.
 
@@ -77,7 +77,7 @@ Stop it with:
 
   DEFAULT-STATUS is the status code used when the request handler returns a response without ~:status~. It defaults to ~Not-Found~.
 
-  By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Unknown methods in a request are rejected with ~400 Bad Request~.
+  By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Unknown methods in a request are rejected with =400 Bad Request=.
 
   UNKNOWN-HEADERS is called as ~(funcall UNKNOWN-HEADERS NAME)~ for each header not in ~http-server-headers~ or EXTRA-HEADERS, where NAME is the raw header name string. It must return ~nil~ to drop the header or a symbol to use as the header name. The default is ~#'ignore~, which drops all unknown headers. Use ~#'intern~ to accept all headers using their original name as a symbol or ~#'identity~ to keep them as strings.
 
@@ -119,11 +119,11 @@ For each incoming HTTP request, http-server calls your request handler with the 
    :id ID)
 #+end_src
 
-~:method~ is a symbol such as ~GET~, ~POST~, ~PUT~, ~DELETE~, ~HEAD~ or ~PATCH~. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET, HEAD, POST, PUT, DELETE and PATCH requests. CONNECT, OPTIONS and TRACE are rejected automatically with ~501 Not Implemented~.
+~:method~ is a symbol such as ~GET~, ~POST~, ~PUT~, ~DELETE~, ~HEAD~ or ~PATCH~. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET, HEAD, POST, PUT, DELETE and PATCH requests. CONNECT, OPTIONS and TRACE are rejected automatically with =501 Not Implemented=.
 
-~:path~ is the path component of the request target as a decoded multibyte string. For example, a request to ~/hello%20world?foo=bar~ produces a ~:path~ of ~"/hello world"~.
+~:path~ is the path component of the request target as a decoded multibyte string. For example, a request to =/hello%20world?foo=bar= produces a ~:path~ of ~"/hello world"~.
 
-~:query~ is the query component as a decoded multibyte string. In the example above, ~:query~ would be ~"foo=bar"~. http-server does /not/ parse the query string into a key-value map, because the ~key=value~ convention is not part of any HTTP specification. You can use ~url-parse-query-string~ from the built-in ~url-util~ library for this. Both path and query are decoded from UTF-8 percent-encoding.
+~:query~ is the query component as a decoded multibyte string. In the example above, ~:query~ would be ~"foo=bar"~. http-server does /not/ parse the query string into a key-value map, because the =key=value= convention is not part of any HTTP specification. You can use ~url-parse-query-string~ from the built-in ~url-util~ library for this. Both path and query are decoded from UTF-8 percent-encoding.
 
 ~:headers~ is an alist of header fields where each element is ~(NAME . VALUE)~. NAME is a symbol with the canonical capitalization, such as ~Content-Type~, ~Accept~ or ~Host~. VALUE is a string. By default, only header field names listed in ~http-server-headers~ (or passed as ~:extra-headers~ to ~http-server-start~) are included; unknown headers are silently dropped. See ~:unknown-headers~ in ~http-server-start~ for other strategies.
 
@@ -161,7 +161,7 @@ Your request handler must respond with a plist with the following optional keys:
     (Cache-Control . "no-cache"))
 #+end_src
 
-http-server automatically adds ~Date~ with the current UTC timestamp (unless you set it yourself) and ~Content-Length~ for a synchronous body or ~Transfer-Encoding: chunked~ for an asynchronous one.
+http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one.
 
 ~:body~ is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string, encode it first:
 
@@ -171,7 +171,7 @@ http-server automatically adds ~Date~ with the current UTC timestamp (unless you
 
 Sending a multibyte string signals an ~http-server-error~.
 
-When ~:body~ is a function, the response is sent with ~Transfer-Encoding: chunked~. The function is called as ~(funcall BODY SEND-CHUNK)~. ~SEND-CHUNK~ sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)~ where ~CHUNK~ is a unibyte string. If ~:keep-open~ is t, the response stays open for more chunks. If ~:keep-open~ is nil or omitted, the response is finalized. For example:
+When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. ~SEND-CHUNK~ sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)~ where ~CHUNK~ is a unibyte string. If ~:keep-open~ is t, the response stays open for more chunks. If ~:keep-open~ is nil or omitted, the response is finalized. For example:
 
 #+begin_src emacs-lisp
   (list :status 'OK
@@ -182,9 +182,9 @@ When ~:body~ is a function, the response is sent with ~Transfer-Encoding: chunke
 
 The body function can also defer sending to a later time, for example from a timer or process filter, as long as it eventually finalizes the response by calling SEND-CHUNK without ~:keep-open~.
 
-Both SEND-RESPONSE and SEND-CHUNK signal ~http-server-client-disconnected~ if the client has closed or reset the connection. Because the client can disconnect at any moment, this error can occur even immediately after a successful send, so callers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See [[*Client Disconnection]]. In contrast, calling SEND-CHUNK after the server itself has closed the connection, for example after a chunk without ~:keep-open~ finalized a response with a ~Connection: close~ header, is a bug in the caller and signals ~http-server-error~.
+Both SEND-RESPONSE and SEND-CHUNK signal ~http-server-client-disconnected~ if the client has closed or reset the connection. Because the client can disconnect at any moment, this error can occur even immediately after a successful send, so callers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See [[*Client Disconnection]]. In contrast, calling SEND-CHUNK after the server itself has closed the connection, for example after a chunk without ~:keep-open~ finalized a response with a =Connection: close= header, is a bug in the caller and signals ~http-server-error~.
 
-After a response, the connection stays open for further requests unless the request or the response has a ~Connection: close~ header, the request was invalid or an error interrupted the response after its headers were sent.
+After a response, the connection stays open for further requests unless the request or the response has a =Connection: close= header, the request was invalid or an error interrupted the response after its headers were sent.
 
 Here are a few complete response examples. A JSON response:
 
@@ -272,7 +272,7 @@ Since TCP disconnection is asynchronous, the abort function can run before or af
 #+cindex: WebSocket
 #+cindex: upgrade, WebSocket
 
-http-server supports the WebSocket protocol (RFC 6455) via the ~:on-upgrade~ parameter of ~http-server-start~ combined with ~http-server-ws-on-upgrade~ from ~http-server-ws.el~. ~http-server-ws-on-upgrade~ validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing ~:on-message~, the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code, or just returning ~nil~ to produce the ~:default-status~ response).
+http-server supports the WebSocket protocol (RFC 6455) via the ~:on-upgrade~ parameter of ~http-server-start~ combined with ~http-server-ws-on-upgrade~ from =http-server-ws.el=. ~http-server-ws-on-upgrade~ validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing ~:on-message~, the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code, or just returning ~nil~ to produce the ~:default-status~ response).
 
 Here is a complete echo server example:
 
@@ -299,17 +299,17 @@ Here is a complete echo server example:
 
   ON-WEBSOCKET follows the same sync/async calling convention as ~:on-request~ (see [[*Request Handlers]]): if it accepts one argument it must return its result synchronously; if it accepts two arguments it receives a continuation RESPOND and must ~(funcall RESPOND RESULT)~ exactly once.
 
-  The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see [[*Requests]]), plus an additional ~:protocols~ property. Its value is a list of subprotocol strings from the client's ~Sec-WebSocket-Protocol~ headers, or ~nil~ if none were requested.
+  The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see [[*Requests]]), plus an additional ~:protocols~ property. Its value is a list of subprotocol strings from the client's =Sec-WebSocket-Protocol= headers, or ~nil~ if none were requested.
 
-When ON-WEBSOCKET wants to accept the WebSocket connection, it must return (synchronously or asynchronously) a plist containing at least the key ~:on-message~. Then http-server completes the upgrade (sends ~101 Switching Protocols~) and installs the ~:on-message~ callback and any others. To reject the WebSocket connection, just return a basic HTTP response plist, see [[*Responses]].
+When ON-WEBSOCKET wants to accept the WebSocket connection, it must return (synchronously or asynchronously) a plist containing at least the key ~:on-message~. Then http-server completes the upgrade (sends =101 Switching Protocols=) and installs the ~:on-message~ callback and any others. To reject the WebSocket connection, just return a basic HTTP response plist, see [[*Responses]].
 
 The supported properties and callbacks for WebSockets are
 
-- ~:protocol~ :: An optional string naming the selected subprotocol. If non-nil, it is sent in the ~Sec-WebSocket-Protocol~ response header. Must be one of the values in ~:protocols~ from the upgrade request, or ~nil~ to decline subprotocol negotiation.
+- ~:protocol~ :: An optional string naming the selected subprotocol. If non-nil, it is sent in the =Sec-WebSocket-Protocol= response header. Must be one of the values in ~:protocols~ from the upgrade request, or ~nil~ to decline subprotocol negotiation.
 
 - ~:on-message (CONN TYPE MESSAGE)~ :: Called when a complete message arrives. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a decoded multibyte string. For binary frames, MESSAGE is a unibyte string. Fragmented messages are reassembled before delivery.
 
-- ~:on-open (CONN)~ :: Called immediately after the upgrade is complete and the ~101~ response has been sent.
+- ~:on-open (CONN)~ :: Called immediately after the upgrade is complete and the =101= response has been sent.
 
 - ~:on-close (CONN CODE REASON)~ :: Called when the connection closes, either cleanly or abnormally. CODE is an integer WebSocket close code (~1000~ for normal closure, ~1006~ for abnormal closure without a Close frame). REASON is a string.
 
@@ -465,7 +465,7 @@ Stop it with:
 
 ** Chat with M-x doctor via WebSocket
 
-A minimal website that allows one to chat with ~M-x doctor~ over a WebSocket.
+A minimal website that allows one to chat with =M-x doctor= over a WebSocket.
 
 #+begin_src emacs-lisp
   (require 'http-server-ws)
@@ -734,12 +734,12 @@ Supported:
 - Request bodies: fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked).
 - Response bodies: fixed-length (string) and chunked (streaming function).
 - Synchronous and asynchronous request handlers.
-- Request targets in origin-form (~/path?query~).
+- Request targets in origin-form (=/path?query=).
 - WebSocket upgrade (RFC 6455): opening handshake, text and binary messages, fragmentation reassembly, ping/pong, clean and abnormal close handshake.
 
 Not supported:
 
-- The CONNECT, OPTIONS and TRACE methods. The server responds with ~501 Not Implemented~.
+- The CONNECT, OPTIONS and TRACE methods. The server responds with =501 Not Implemented=.
 - Request targets in absolute-form, authority-form or asterisk-form, as these are only relevant for proxy servers and the unsupported methods above.
 - Header field values outside the visible ASCII range, since non-ASCII header values are an HTTP/1.0 compatibility feature.
 - WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are silently ignored.

@@ -133,9 +133,9 @@ HOST and PORT specify the network address to bind to. HOST defaults to @code{"0.
 
 ON-REQUEST is the HTTP request handler function. See @ref{Request Handlers}@comma{} @ref{Requests} and @ref{Responses}.
 
-ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE PROC REQUEST SEND-RESPONSE)} whenever a request contains an @code{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Use @code{http-server-ws-on-upgrade} from @code{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
+ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE PROC REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Use @code{http-server-ws-on-upgrade} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
 
-LOG-BUFFER controls where log messages go. If not given@comma{} a buffer named @code{*NAME*} is created automatically. Set LOG-BUFFER to @code{nil} explicitly to disable logging. See @ref{Logging}.
+LOG-BUFFER controls where log messages go. If not given@comma{} a buffer named @samp{*NAME*} is created automatically. Set LOG-BUFFER to @code{nil} explicitly to disable logging. See @ref{Logging}.
 
 LOG-LEVEL sets the server log level and must be one of @code{trace}@comma{} @code{debug}@comma{} @code{info}@comma{} @code{warning}@comma{} @code{error} or @code{nil}. If it is @code{nil}@comma{} logging happens according to @code{http-server-log-level}.
 
@@ -145,7 +145,7 @@ If KILL-CONNECTION-BUFFERS is @code{t} (the default)@comma{} connection buffers 
 
 DEFAULT-STATUS is the status code used when the request handler returns a response without @code{:status}. It defaults to @code{Not-Found}.
 
-By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Unknown methods in a request are rejected with @code{400 Bad Request}.
+By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Unknown methods in a request are rejected with @samp{400 Bad Request}.
 
 UNKNOWN-HEADERS is called as @code{(funcall UNKNOWN-HEADERS NAME)} for each header not in @code{http-server-headers} or EXTRA-HEADERS@comma{} where NAME is the raw header name string. It must return @code{nil} to drop the header or a symbol to use as the header name. The default is @code{#'ignore}@comma{} which drops all unknown headers. Use @code{#'intern} to accept all headers using their original name as a symbol or @code{#'identity} to keep them as strings.
 @end defun
@@ -196,11 +196,11 @@ For each incoming HTTP request@comma{} http-server calls your request handler wi
  :id ID)
 @end lisp
 
-@code{:method} is a symbol such as @code{GET}@comma{} @code{POST}@comma{} @code{PUT}@comma{} @code{DELETE}@comma{} @code{HEAD} or @code{PATCH}. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE and PATCH requests. CONNECT@comma{} OPTIONS and TRACE are rejected automatically with @code{501 Not Implemented}.
+@code{:method} is a symbol such as @code{GET}@comma{} @code{POST}@comma{} @code{PUT}@comma{} @code{DELETE}@comma{} @code{HEAD} or @code{PATCH}. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE and PATCH requests. CONNECT@comma{} OPTIONS and TRACE are rejected automatically with @samp{501 Not Implemented}.
 
-@code{:path} is the path component of the request target as a decoded multibyte string. For example@comma{} a request to @code{/hello%20world?foo=bar} produces a @code{:path} of @code{"/hello world"}.
+@code{:path} is the path component of the request target as a decoded multibyte string. For example@comma{} a request to @samp{/hello%20world?foo=bar} produces a @code{:path} of @code{"/hello world"}.
 
-@code{:query} is the query component as a decoded multibyte string. In the example above@comma{} @code{:query} would be @code{"foo=bar"}. http-server does @emph{not} parse the query string into a key-value map@comma{} because the @code{key=value} convention is not part of any HTTP specification. You can use @code{url-parse-query-string} from the built-in @code{url-util} library for this. Both path and query are decoded from UTF-8 percent-encoding.
+@code{:query} is the query component as a decoded multibyte string. In the example above@comma{} @code{:query} would be @code{"foo=bar"}. http-server does @emph{not} parse the query string into a key-value map@comma{} because the @samp{key=value} convention is not part of any HTTP specification. You can use @code{url-parse-query-string} from the built-in @code{url-util} library for this. Both path and query are decoded from UTF-8 percent-encoding.
 
 @code{:headers} is an alist of header fields where each element is @code{(NAME . VALUE)}. NAME is a symbol with the canonical capitalization@comma{} such as @code{Content-Type}@comma{} @code{Accept} or @code{Host}. VALUE is a string. By default@comma{} only header field names listed in @code{http-server-headers} (or passed as @code{:extra-headers} to @code{http-server-start}) are included; unknown headers are silently dropped. See @code{:unknown-headers} in @code{http-server-start} for other strategies.
 
@@ -240,7 +240,7 @@ Your request handler must respond with a plist with the following optional keys:
   (Cache-Control . "no-cache"))
 @end lisp
 
-http-server automatically adds @code{Date} with the current UTC timestamp (unless you set it yourself) and @code{Content-Length} for a synchronous body or @code{Transfer-Encoding: chunked} for an asynchronous one.
+http-server automatically adds @samp{Date} with the current UTC timestamp (unless you set it yourself) and @samp{Content-Length} for a synchronous body or @samp{Transfer-Encoding: chunked} for an asynchronous one.
 
 @code{:body} is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string@comma{} encode it first:
 
@@ -250,7 +250,7 @@ http-server automatically adds @code{Date} with the current UTC timestamp (unles
 
 Sending a multibyte string signals an @code{http-server-error}.
 
-When @code{:body} is a function@comma{} the response is sent with @code{Transfer-Encoding: chunked}. The function is called as @code{(funcall BODY SEND-CHUNK)}. @code{SEND-CHUNK} sends one chunk and is called as @code{(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)} where @code{CHUNK} is a unibyte string. If @code{:keep-open} is t@comma{} the response stays open for more chunks. If @code{:keep-open} is nil or omitted@comma{} the response is finalized. For example:
+When @code{:body} is a function@comma{} the response is sent with @samp{Transfer-Encoding: chunked}. The function is called as @code{(funcall BODY SEND-CHUNK)}. @code{SEND-CHUNK} sends one chunk and is called as @code{(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)} where @code{CHUNK} is a unibyte string. If @code{:keep-open} is t@comma{} the response stays open for more chunks. If @code{:keep-open} is nil or omitted@comma{} the response is finalized. For example:
 
 @lisp
 (list :status 'OK
@@ -261,9 +261,9 @@ When @code{:body} is a function@comma{} the response is sent with @code{Transfer
 
 The body function can also defer sending to a later time@comma{} for example from a timer or process filter@comma{} as long as it eventually finalizes the response by calling SEND-CHUNK without @code{:keep-open}.
 
-Both SEND-RESPONSE and SEND-CHUNK signal @code{http-server-client-disconnected} if the client has closed or reset the connection. Because the client can disconnect at any moment@comma{} this error can occur even immediately after a successful send@comma{} so callers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See @ref{Client Disconnection}. In contrast@comma{} calling SEND-CHUNK after the server itself has closed the connection@comma{} for example after a chunk without @code{:keep-open} finalized a response with a @code{Connection: close} header@comma{} is a bug in the caller and signals @code{http-server-error}.
+Both SEND-RESPONSE and SEND-CHUNK signal @code{http-server-client-disconnected} if the client has closed or reset the connection. Because the client can disconnect at any moment@comma{} this error can occur even immediately after a successful send@comma{} so callers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See @ref{Client Disconnection}. In contrast@comma{} calling SEND-CHUNK after the server itself has closed the connection@comma{} for example after a chunk without @code{:keep-open} finalized a response with a @samp{Connection: close} header@comma{} is a bug in the caller and signals @code{http-server-error}.
 
-After a response@comma{} the connection stays open for further requests unless the request or the response has a @code{Connection: close} header@comma{} the request was invalid or an error interrupted the response after its headers were sent.
+After a response@comma{} the connection stays open for further requests unless the request or the response has a @samp{Connection: close} header@comma{} the request was invalid or an error interrupted the response after its headers were sent.
 
 Here are a few complete response examples. A JSON response:
 
@@ -356,7 +356,7 @@ Signaled when an attempt to send data fails because the client has closed or res
 @cindex WebSocket
 @cindex upgrade, WebSocket
 
-http-server supports the WebSocket protocol (RFC 6455) via the @code{:on-upgrade} parameter of @code{http-server-start} combined with @code{http-server-ws-on-upgrade} from @code{http-server-ws.el}. @code{http-server-ws-on-upgrade} validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing @code{:on-message}@comma{} the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code@comma{} or just returning @code{nil} to produce the @code{:default-status} response).
+http-server supports the WebSocket protocol (RFC 6455) via the @code{:on-upgrade} parameter of @code{http-server-start} combined with @code{http-server-ws-on-upgrade} from @samp{http-server-ws.el}. @code{http-server-ws-on-upgrade} validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing @code{:on-message}@comma{} the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code@comma{} or just returning @code{nil} to produce the @code{:default-status} response).
 
 Here is a complete echo server example:
 
@@ -382,22 +382,22 @@ Return an upgrade handler for use as @code{:on-upgrade} in @code{http-server-sta
 
 ON-WEBSOCKET follows the same sync/async calling convention as @code{:on-request} (see @ref{Request Handlers}): if it accepts one argument it must return its result synchronously; if it accepts two arguments it receives a continuation RESPOND and must @code{(funcall RESPOND RESULT)} exactly once.
 
-The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see @ref{Requests})@comma{} plus an additional @code{:protocols} property. Its value is a list of subprotocol strings from the client's @code{Sec-WebSocket-Protocol} headers@comma{} or @code{nil} if none were requested.
+The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see @ref{Requests})@comma{} plus an additional @code{:protocols} property. Its value is a list of subprotocol strings from the client's @samp{Sec-WebSocket-Protocol} headers@comma{} or @code{nil} if none were requested.
 @end defun
 
-When ON-WEBSOCKET wants to accept the WebSocket connection@comma{} it must return (synchronously or asynchronously) a plist containing at least the key @code{:on-message}. Then http-server completes the upgrade (sends @code{101 Switching Protocols}) and installs the @code{:on-message} callback and any others. To reject the WebSocket connection@comma{} just return a basic HTTP response plist@comma{} see @ref{Responses}.
+When ON-WEBSOCKET wants to accept the WebSocket connection@comma{} it must return (synchronously or asynchronously) a plist containing at least the key @code{:on-message}. Then http-server completes the upgrade (sends @samp{101 Switching Protocols}) and installs the @code{:on-message} callback and any others. To reject the WebSocket connection@comma{} just return a basic HTTP response plist@comma{} see @ref{Responses}.
 
 The supported properties and callbacks for WebSockets are
 
 @table @asis
 @item @code{:protocol}
-An optional string naming the selected subprotocol. If non-nil@comma{} it is sent in the @code{Sec-WebSocket-Protocol} response header. Must be one of the values in @code{:protocols} from the upgrade request@comma{} or @code{nil} to decline subprotocol negotiation.
+An optional string naming the selected subprotocol. If non-nil@comma{} it is sent in the @samp{Sec-WebSocket-Protocol} response header. Must be one of the values in @code{:protocols} from the upgrade request@comma{} or @code{nil} to decline subprotocol negotiation.
 
 @item @code{:on-message (CONN TYPE MESSAGE)}
 Called when a complete message arrives. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a decoded multibyte string. For binary frames@comma{} MESSAGE is a unibyte string. Fragmented messages are reassembled before delivery.
 
 @item @code{:on-open (CONN)}
-Called immediately after the upgrade is complete and the @code{101} response has been sent.
+Called immediately after the upgrade is complete and the @samp{101} response has been sent.
 
 @item @code{:on-close (CONN CODE REASON)}
 Called when the connection closes@comma{} either cleanly or abnormally. CODE is an integer WebSocket close code (@code{1000} for normal closure@comma{} @code{1006} for abnormal closure without a Close frame). REASON is a string.
@@ -575,7 +575,7 @@ Stop it with:
 @node Chat with M-x doctor via WebSocket
 @section Chat with M-x doctor via WebSocket
 
-A minimal website that allows one to chat with @code{M-x doctor} over a WebSocket.
+A minimal website that allows one to chat with @samp{M-x doctor} over a WebSocket.
 
 @lisp
 (require 'http-server-ws)
@@ -856,7 +856,7 @@ Response bodies: fixed-length (string) and chunked (streaming function).
 @item
 Synchronous and asynchronous request handlers.
 @item
-Request targets in origin-form (@code{/path?query}).
+Request targets in origin-form (@samp{/path?query}).
 @item
 WebSocket upgrade (RFC 6455): opening handshake@comma{} text and binary messages@comma{} fragmentation reassembly@comma{} ping/pong@comma{} clean and abnormal close handshake.
 @end itemize
@@ -865,7 +865,7 @@ Not supported:
 
 @itemize
 @item
-The CONNECT@comma{} OPTIONS and TRACE methods. The server responds with @code{501 Not Implemented}.
+The CONNECT@comma{} OPTIONS and TRACE methods. The server responds with @samp{501 Not Implemented}.
 @item
 Request targets in absolute-form@comma{} authority-form or asterisk-form@comma{} as these are only relevant for proxy servers and the unsupported methods above.
 @item
