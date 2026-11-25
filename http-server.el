@@ -269,9 +269,9 @@ non-standard status codes.  If STATUS is not given, respond with
 DEFAULT-STATUS.  HEADERS is again an alist of (NAME . VALUE) header
 fields where NAME is a symbol and VALUE is a string.  BODY is either a
 unibyte string that will be sent as-is or a function that will be called
-as (funcall BODY SEND-CHUNK). SEND-CHUNK lets BODY send the message body
-asynchronously in multiple chunks. Call as (funcall SEND-CHUNK CHUNK
-:keep-open KEEP-OPEN) where CHUNK is a unibyte string to send and
+as (funcall BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message
+body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK
+CHUNK :keep-open KEEP-OPEN) where CHUNK is a unibyte string to send and
 KEEP-OPEN, if t, will keep the response open for more chunks.
 Otherwise, the response will be finalized.
 
@@ -283,10 +283,12 @@ headers were sent.
 Both SEND-RESPONSE and SEND-CHUNK signal
 `http-server-client-disconnected' if the client has closed or reset the
 connection.  Callers holding long-lived references to SEND-RESPONSE or
-SEND-CHUNK should always be prepared to handle this case.  SEND-CHUNK
-signals `http-server-error' if the server has already closed the
-connection, for example after a previous chunk without KEEP-OPEN
-finalized a response with a Connection: close header.
+SEND-CHUNK should always be prepared to handle this case.  To notice a
+disconnect without sending, use `http-server-on-abort'.  SEND-CHUNK
+signals `http-server-error' if the server has closed the connection or
+proceeded to the next request on a persistent connection, for example
+after a previous chunk without KEEP-OPEN finalized a response with a
+Connection: close header.
 
 Whenever a request contains an Upgrade header, ON-UPGRADE is called
 as (funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE) if present.
@@ -390,6 +392,44 @@ strings."
               ((buffer-live-p log-buffer)))
     (kill-buffer log-buffer)))
 
+(defun http-server-on-abort (request function)
+  "Call FUNCTION if REQUEST ends without a complete response.
+
+REQUEST is a request plist as passed to ON-REQUEST, see
+`http-server-start'.  If the connection closes before the response to
+REQUEST is finalized, call FUNCTION as (funcall FUNCTION REASON).
+REASON is \\='client if the client closed or reset the connection and
+\\='server if the server closed it, for example because of
+`http-server-stop'.
+
+Each registered FUNCTION is called exactly once, in the order of
+registration, if and only if the request is aborted, even if it has
+already been aborted when `http-server-on-abort' is called.
+
+Signal `http-server-error' if the response to REQUEST has already been
+finalized and sent successfully."
+  (let* ((proc (plist-get request :connection))
+         (request-id (plist-get request :id))
+         (current-id (process-get proc :request-id)))
+    (cond
+     ((not (eql request-id current-id))
+      (signal 'http-server-error
+              (list (format "Cannot set on-abort for request %d while handling request %d."
+                            request-id current-id))))
+     ((not (memq (process-get proc :state) '(awaiting-response headers-sent)))
+      (signal 'http-server-error
+              (list (format "Cannot set on-abort for request %d after its response."
+                            request-id))))
+     ((not (process-live-p proc))
+      ;; The abort has already happened, so schedule function
+      ;; immediately
+      (run-at-time 0 nil function
+                   (if (process-get proc :closed-by-server) 'server 'client)))
+     (t
+      ;; Register for future aborts
+      (process-put proc :on-abort
+                   (cons function (process-get proc :on-abort)))))))
+
 ;;; Connection management
 
 (defun http-server--accept-connection (server proc message)
@@ -423,13 +463,27 @@ MESSAGE contains additional information."
     (set-process-buffer proc buffer)))
 
 (defun http-server--close-connection (proc)
-  "Close connection PROC: delete the process and its buffers."
-  (when (process-live-p proc)
-    ;; Tells `http-server--send-chunk' that the server closed the
-    ;; connection, not the client
-    (process-put proc :closed-by-server t)
-    (delete-process proc)
-    (http-server--log proc (trace "Connection closed")))
+  "Close connection PROC: delete the process and its buffers.
+
+Call the :on-abort functions of a request that is still in progress."
+  (let ((on-abort (reverse (process-get proc :on-abort))))
+    ;; `delete-process' runs the sentinel, which calls this function
+    ;; again
+    (process-put proc :on-abort nil)
+    (when (process-live-p proc)
+      ;; Tells `http-server--send-chunk' and the on-abort functions
+      ;; that the server closed the connection, not the client
+      (process-put proc :closed-by-server t)
+      (delete-process proc)
+      (http-server--log proc (trace "Connection closed")))
+    (let ((reason (if (process-get proc :closed-by-server) 'server 'client)))
+      (dolist (function on-abort)
+        (condition-case err
+            (funcall function reason)
+          (error
+           (http-server--log proc
+             (error (format "Error in on-abort function: %s"
+                            (error-message-string err)))))))))
   (when-let* (((process-get proc :kill-connection-buffers))
               (buffer (process-buffer proc))
               ((buffer-live-p buffer)))
@@ -451,6 +505,8 @@ The :state of PROC tracks the response through the states
   awaiting-response -- the request handler has not responded yet
   headers-sent      -- the status line and headers have been sent
 and returns to idle when the response is complete.
+  upgraded          -- The connection has been upgraded and is no
+longer controlled by http-server.
 
 Return the ID of the new request."
   (process-put proc :state 'awaiting-response)
@@ -466,6 +522,7 @@ Return the ID of the new request."
 (defun http-server--finalize-response (proc)
   "Close PROC after a complete response or handle the next request."
   (process-put proc :state 'idle)
+  (process-put proc :on-abort nil)
   (if (process-get proc :close)
       (http-server--close-connection proc)
     (http-server--log proc (trace "Keeping connection alive"))
@@ -934,7 +991,13 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
              (response-header (apply #'concat "HTTP/1.1 " status-line "\r\n"
                                      (append header-lines '("\r\n")))))
         (http-server--process-send-string proc response-header)
-        (process-put proc :state 'headers-sent)
+        (if upgrade
+            ;; The connection belongs to the caller now, so the
+            ;; request cannot be aborted anymore
+            (progn
+              (process-put proc :state 'upgraded)
+              (process-put proc :on-abort nil))
+          (process-put proc :state 'headers-sent))
         (http-server--log proc
           (info (format "< %s" status-line))
           (debug

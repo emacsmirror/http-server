@@ -325,6 +325,26 @@ A typical pattern for long-running connections such as server-sent events:
    ))
 @end lisp
 
+To notice a disconnect without sending@comma{} register an abort function with @code{http-server-on-abort}. http-server calls it as soon as the connection closes if the response is not yet completely sent. This way@comma{} an asynchronous handler can stop work for a client that has gone away even before it responds:
+
+@lisp
+(lambda (request send-response)
+  (let ((worker (make-process
+                 :name "worker"
+                 :command '("sleep" "10")
+                 :sentinel (lambda (_proc event)
+                             (when (string-prefix-p "finished" event)
+                               (funcall send-response '(:status OK :body "done")))))))
+    (http-server-on-abort request
+                          (lambda (_reason) (delete-process worker)))))
+@end lisp
+
+Since TCP disconnection is asynchronous@comma{} the abort function can run before or after a send function has signaled @code{http-server-client-disconnected} for the same disconnect@comma{} so cleanup code should tolerate both.
+
+@defun http-server-on-abort request function
+Call FUNCTION as @code{(funcall FUNCTION REASON)} if the connection closes before the response to REQUEST is finalized@comma{} either while the handler has not responded yet or while the response is still being sent. REQUEST is the request plist passed to the request handler. REASON is @code{client} if the client closed or reset the connection and @code{server} if the server closed it@comma{} for example because of @code{http-server-stop}. Each registered function is called exactly once if the request is aborted@comma{} in the order of registration@comma{} and never if the response is finalized or the connection is upgraded to another protocol. If the connection has already closed@comma{} FUNCTION is called from a timer@comma{} so that it never runs before @code{http-server-on-abort} returns. Signals @code{http-server-error} if the response to REQUEST has already been finalized.
+@end defun
+
 @table @asis
 @item Error: http-server-client-disconnected
 Signaled when an attempt to send data fails because the client has closed or reset the connection. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE ORIGINAL-ERROR)} where MESSAGE is a human-readable description and ORIGINAL-ERROR@comma{} if present@comma{} is the underlying error caught from @code{process-send-string}.

@@ -5,6 +5,8 @@
 http-server now keeps connections alive for multiple requests on the same TCP connection unless the client sends a =Connection: close= header.
 *** Request IDs
 The request plist has an =:id= entry that numbers the requests on each connection, so that =:connection= and =:id= together identify a request on a persistent connection.
+*** Abort functions for requests
+=http-server-on-abort= registers a function that is called when the connection closes before the response to a request is finalized. Its single argument is either ='client= or ='server= showing who closed the connection.
 ** Fixed
 *** Client disconnection in SEND-CHUNK
 SEND-CHUNK now signals =http-server-client-disconnected= with a plain "Client HOST:PORT disconnected" message and logs at debug level when the client has disconnected. Calling SEND-CHUNK after the server itself closed the connection, for example after finalizing a response with a =Connection: close= header, now signals =http-server-error= with a hint to pass =:keep-open t=.

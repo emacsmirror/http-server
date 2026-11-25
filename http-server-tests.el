@@ -679,6 +679,7 @@ xyz\r
       (should-not (raw-closed-p conn)))))
 
 (ert-deftest http-server-numbers-requests-per-connection ()
+  "Request IDs count from 1 on each connection."
   (let (ids)
     (with-server server (http-server-start
                          :on-request (lambda (request)
@@ -966,6 +967,127 @@ xyz\r
       (should (string-match-p "\\`Client .*:[0-9]+ disconnected\\'"
                               (cadr (should-error (funcall send-chunk "b")
                                                   :type 'http-server-client-disconnected)))))))
+
+;;; Aborted requests
+
+(defun pending-request-server (&optional respond)
+  "Start a server whose handler registers an abort function for each request.
+
+Return a plist (:state STATE :server SERVER).  The handler pushes each
+request onto the :requests entry of the plist STATE and each abort
+reason onto its :aborts entry.  Then it calls RESPOND, if given, as
+(funcall RESPOND REQUEST SEND-RESPONSE).  Otherwise, it never responds."
+  (let ((state (list :requests nil :aborts nil)))
+    (list :state state
+          :server (http-server-start
+                   :on-request (lambda (request send-response)
+                                 (plist-put state :requests
+                                            (cons request (plist-get state :requests)))
+                                 (http-server-on-abort
+                                  request
+                                  (lambda (reason)
+                                    (plist-put state :aborts
+                                               (cons reason (plist-get state :aborts)))))
+                                 (when respond (funcall respond request send-response)))
+                   :log-level 'trace))))
+
+(defmacro with-pending-request-server (state server respond &rest body)
+  "Bind STATE and SERVER from `pending-request-server' with RESPOND for BODY."
+  (declare (indent 3))
+  (let ((result (gensym "result")))
+    `(let* ((,result (pending-request-server ,respond))
+            (,state (plist-get ,result :state)))
+       (with-server ,server (plist-get ,result :server)
+         ,@body))))
+
+(ert-deftest http-server-on-abort-while-streaming ()
+  "A client disconnect during a streaming response calls the abort function."
+  (with-pending-request-server state server
+                               (lambda (_request send-response)
+                                 (funcall send-response
+                                          `(:status OK :body ,(lambda (send) (funcall send "a" :keep-open t)))))
+    (with-raw-connection conn server
+      (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (wait-for (plist-get state :requests))
+      (delete-process conn)
+      (wait-for (plist-get state :aborts))
+      (should (equal (plist-get state :aborts) '(client))))))
+
+(ert-deftest http-server-on-abort-after-server-stop ()
+  "Stopping the server aborts pending requests with reason server."
+  (with-pending-request-server state server nil
+    (with-raw-connection conn server
+      (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (wait-for (plist-get state :requests))
+      (http-server-stop server)
+      (should (equal (plist-get state :aborts) '(server))))))
+
+(ert-deftest http-server-on-abort-calls-all-functions-in-order ()
+  "A client disconnect before the handler responds calls all abort functions.
+
+They run in order of registration, even if one of them fails."
+  (let (registered calls)
+    (with-server server (http-server-start
+                         :on-request (lambda (request _send-response)
+                                       (setq registered t)
+                                       (http-server-on-abort
+                                        request
+                                        (lambda (reason) (push (list 'first reason) calls)))
+                                       (http-server-on-abort
+                                        request (lambda (_reason) (error "Boom")))
+                                       (http-server-on-abort
+                                        request
+                                        (lambda (reason) (push (list 'third reason) calls))))
+                         :log-level 'trace)
+      (with-raw-connection conn server
+        (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        (wait-for registered)
+        (delete-process conn)
+        (wait-for (length= calls 2))
+        ;; A failing function does not keep the others from running
+        (should (equal (nreverse calls) '((first client) (third client))))))))
+
+(ert-deftest http-server-no-on-abort-after-finalized-response ()
+  "Closing the connection after a complete response aborts nothing."
+  (with-pending-request-server state server
+                               (lambda (_request send-response) (funcall send-response '(:status OK)))
+    (with-raw-connection conn server
+      (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (let ((connection (plist-get (car (plist-get state :requests)) :connection)))
+        (delete-process conn)
+        (wait-for (not (process-live-p connection))))
+      (should-not (plist-get state :aborts)))))
+
+(ert-deftest http-server-on-abort-rejects-stale-request ()
+  "Registering for an earlier request on a persistent connection fails."
+  (with-pending-request-server state server
+                               ;; Answer the first request and leave the second one pending
+                               (lambda (request send-response)
+                                 (when (equal (plist-get request :path) "/first")
+                                   (funcall send-response '(:status OK))))
+    (with-raw-connection conn server
+      (raw-response conn "GET /first HTTP/1.1\r\nHost: x\r\n\r\n")
+      (process-send-string conn "GET /second HTTP/1.1\r\nHost: x\r\n\r\n")
+      (wait-for (length= (plist-get state :requests) 2))
+      (let ((first (cadr (plist-get state :requests))))
+        (should (string-match-p
+                 "while handling request 2"
+                 (cadr (should-error (http-server-on-abort first #'ignore)
+                                     :type 'http-server-error))))))))
+
+(ert-deftest http-server-on-abort-after-connection-closed ()
+  "Registering on an already closed connection calls the function from a timer."
+  (with-pending-request-server state server nil
+    (with-raw-connection conn server
+      (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (wait-for (plist-get state :requests)))
+    (let ((request (car (plist-get state :requests)))
+          (reasons nil))
+      (wait-for (not (process-live-p (plist-get request :connection))))
+      (http-server-on-abort request (lambda (reason) (push reason reasons)))
+      (should-not reasons)
+      (wait-for reasons)
+      (should (equal reasons '(client))))))
 
 (provide 'http-server-tests)
 ;;; http-server-tests.el ends here

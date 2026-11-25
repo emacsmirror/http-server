@@ -433,6 +433,25 @@ This simulates two frames arriving in quick succession."
 
 ;;; Integration Tests (using websocket client)
 
+(ert-deftest http-server-ws-upgrade-clears-on-abort ()
+  "An upgrade ends the request, so its abort functions never run."
+  (let (closed aborted)
+    (with-server server
+        (http-server-start
+         :on-upgrade (http-server-ws-on-upgrade
+                      (lambda (request)
+                        (http-server-on-abort request (lambda (_reason) (setq aborted t)))
+                        (list :on-message #'ignore
+                              :on-close (lambda (&rest _) (setq closed t)))))
+         :log-level 'trace)
+      (with-websocket ws
+          (websocket-open (http-server-url server "/" :protocol "ws"))
+        ;; See `http-server-ws-on-close-called-on-disconnect'
+        (ws-await (eq (websocket-ready-state ws) 'open))
+        (websocket-close ws)
+        (ws-await closed)
+        (should-not aborted)))))
+
 (ert-deftest http-server-ws-echo-roundtrip ()
   "Full text message round-trip through an echo server."
   (let (received)

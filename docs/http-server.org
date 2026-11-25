@@ -244,6 +244,26 @@ A typical pattern for long-running connections such as server-sent events:
      ))
 #+end_src
 
+To notice a disconnect without sending, register an abort function with ~http-server-on-abort~. http-server calls it as soon as the connection closes if the response is not yet completely sent. This way, an asynchronous handler can stop work for a client that has gone away even before it responds:
+
+#+begin_src emacs-lisp
+  (lambda (request send-response)
+    (let ((worker (make-process
+                   :name "worker"
+                   :command '("sleep" "10")
+                   :sentinel (lambda (_proc event)
+                               (when (string-prefix-p "finished" event)
+                                 (funcall send-response '(:status OK :body "done")))))))
+      (http-server-on-abort request
+                            (lambda (_reason) (delete-process worker)))))
+#+end_src
+
+Since TCP disconnection is asynchronous, the abort function can run before or after a send function has signaled ~http-server-client-disconnected~ for the same disconnect, so cleanup code should tolerate both.
+
+- Function: http-server-on-abort request function ::
+
+  Call FUNCTION as ~(funcall FUNCTION REASON)~ if the connection closes before the response to REQUEST is finalized, either while the handler has not responded yet or while the response is still being sent. REQUEST is the request plist passed to the request handler. REASON is ~client~ if the client closed or reset the connection and ~server~ if the server closed it, for example because of ~http-server-stop~. Each registered function is called exactly once if the request is aborted, in the order of registration, and never if the response is finalized or the connection is upgraded to another protocol. If the connection has already closed, FUNCTION is called from a timer, so that it never runs before ~http-server-on-abort~ returns. Signals ~http-server-error~ if the response to REQUEST has already been finalized.
+
 - Error: http-server-client-disconnected ::
 
   Signaled when an attempt to send data fails because the client has closed or reset the connection. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE ORIGINAL-ERROR)~ where MESSAGE is a human-readable description and ORIGINAL-ERROR, if present, is the underlying error caught from ~process-send-string~.
