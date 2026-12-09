@@ -579,48 +579,48 @@ until the current one has been processed."
         ((error (lambda (err) (http-server--abort-response proc err))))
       (pcase (with-current-buffer (process-buffer proc)
                (http-server--parse-http-request))
-	      ('incomplete
-	       (http-server--log proc (trace "Request incomplete")))
+        ('incomplete
+         (http-server--log proc (trace "Request incomplete")))
 
-	      ;; Parsing failed
-	      (`(,(and status (pred (not keywordp))) . ,context)
-	       (http-server--log proc
-			     (debug (format "Request parsing failed: %s" context))
-			     (trace (with-current-buffer (process-buffer proc)
-				            (http-server--log-fill (http-server--log-escape (buffer-string))))))
-	       ;; We cannot know where the next request would start
-	       (http-server--send-response
+        ;; Parsing failed
+        (`(,(and status (pred (not keywordp))) . ,context)
+         (http-server--log proc
+           (debug (format "Request parsing failed: %s" context))
+           (trace (with-current-buffer (process-buffer proc)
+                    (http-server--log-fill (http-server--log-escape (buffer-string))))))
+         ;; We cannot know where the next request would start
+         (http-server--send-response
           proc (http-server--begin-response proc t) `(:status ,status)))
 
-	      ;; Parsing succeeded
-	      (raw-request
-	       (http-server--log proc
-			     (info
-			      (format "> %s %s"
-				            (plist-get raw-request :method)
-				            (http-server--log-escape (plist-get raw-request :target))))
-			     (debug
-			      (http-server--prefix-lines
-			       "> "
-			       (mapconcat (lambda (header) (format "%s: %s" (car header) (cdr header)))
-					              (plist-get raw-request :headers) "\n")))
-			     (trace
-			      (if-let* ((body (plist-get raw-request :body)))
-				        (http-server--prefix-lines
-				         "> "
-				         (concat "\n"
-					               (http-server--log-fill (http-server--log-escape body))))
-			        "No message body")))
-	       ;; Delete request bytes from buffer to prepare parsing
-	       ;; pipelined requests or upgraded connection data
-	       (with-current-buffer (process-buffer proc)
+        ;; Parsing succeeded
+        (raw-request
+         (http-server--log proc
+           (info
+            (format "> %s %s"
+                    (plist-get raw-request :method)
+                    (http-server--log-escape (plist-get raw-request :target))))
+           (debug
+            (http-server--prefix-lines
+             "> "
+             (mapconcat (lambda (header) (format "%s: %s" (car header) (cdr header)))
+                        (plist-get raw-request :headers) "\n")))
+           (trace
+            (if-let* ((body (plist-get raw-request :body)))
+                (http-server--prefix-lines
+                 "> "
+                 (concat "\n"
+                         (http-server--log-fill (http-server--log-escape body))))
+              "No message body")))
+         ;; Delete request bytes from buffer to prepare parsing
+         ;; pipelined requests or upgraded connection data
+         (with-current-buffer (process-buffer proc)
            (delete-region (point-min) (point))
            (set-marker (process-mark proc) (point-max)))
-	       (pcase (http-server--structure-request proc raw-request)
+         (pcase (http-server--structure-request proc raw-request)
            ;; Structuring failed
            (`(,(and status (pred (not keywordp))) . ,context)
             (http-server--log proc
-			        (debug (format "Could not decode request: %s" context)))
+              (debug (format "Could not decode request: %s" context)))
             ;; Reject request targets other than origin-form
             (http-server--send-response
              proc (http-server--begin-response proc t) `(:status ,status)))
