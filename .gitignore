@@ -4,3 +4,6 @@
 
 # Compilation artifacts
 *.elc
+
+# Development dependencies
+/.deps

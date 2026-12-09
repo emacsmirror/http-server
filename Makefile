@@ -10,6 +10,7 @@ DEPS = websocket (plz :url \"https://github.com/alphapapa/plz.el\")
 
 INIT_PACKAGES="(progn \
   (require 'package) \
+  (setq package-user-dir (expand-file-name \".deps\" default-directory)) \
   (package-initialize) \
   (unless package-archive-contents (package-refresh-contents)) \
   (dolist (pkg '(${DEPS})) \
@@ -71,4 +72,5 @@ test: lint
 		--eval "(ert-run-tests-batch-and-exit '${TEST_SELECTOR})"
 
 clean:
-	rm -f docs/http-server.info docs/http-server.texi docs/dir *.elc
+	rm -f docs/http-server.info docs/dir *.elc
+	rm -rf .deps
