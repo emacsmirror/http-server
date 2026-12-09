@@ -37,7 +37,7 @@ docs/dir: docs/http-server.info
 
 lint: byte-compile checkdoc package-lint
 
-package-lint: DEPS = (package-lint :url \"https://github.com/purcell/package-lint\")
+package-lint: DEPS = package-lint
 package-lint:
 	$(EMACS) --batch \
 		--eval $(INIT_PACKAGES) \
