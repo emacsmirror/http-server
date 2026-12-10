@@ -437,7 +437,9 @@ finalized and sent successfully."
 
 MESSAGE contains additional information."
   (http-server--log server
-    (info (format "New connection: %s - %s" (process-contact proc) message)))
+    (info (format "New connection: %s - %s"
+                  (process-contact proc)
+                  (string-trim-right message))))
   (dolist (keyword '(:known-methods
                      :known-headers
                      :unknown-headers
