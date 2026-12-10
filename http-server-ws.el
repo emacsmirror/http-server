@@ -177,18 +177,23 @@ the WebSocket connection."
 ;;   then sends the final close frame, calls :on-close and closes the
 ;;   TCP connection, because a send that blocks on a full socket buffer
 ;;   can run the filter and the sentinel.
+;;
+;; :close-requested is t once `http-server-ws-close' has been called
+;; to distinguish sending on a lost connection from sending on a
+;; closed (by the server) connection.
 
 (defun http-server-ws--install (proc properties)
   "Switch PROC to WebSocket mode using callbacks from PROPERTIES."
   (process-put proc :websocket
-               (list :on-message    (plist-get properties :on-message)
-                     :on-open       (plist-get properties :on-open)
-                     :on-close      (plist-get properties :on-close)
-                     :on-ping       (plist-get properties :on-ping)
-                     :on-pong       (plist-get properties :on-pong)
-                     :state         'open
-                     :fragments     nil
-                     :fragment-type nil))
+               (list :on-message      (plist-get properties :on-message)
+                     :on-open         (plist-get properties :on-open)
+                     :on-close        (plist-get properties :on-close)
+                     :on-ping         (plist-get properties :on-ping)
+                     :on-pong         (plist-get properties :on-pong)
+                     :state           'open
+                     :close-requested nil
+                     :fragments       nil
+                     :fragment-type   nil))
 
   (set-process-filter proc #'http-server-ws--filter)
   (set-process-sentinel proc #'http-server-ws--sentinel)
@@ -588,40 +593,63 @@ client, so call :on-close with code 1006 (abnormal closure)."
 
 ;;; Public API
 
+(defun http-server-ws--check-open (conn action)
+  "Signal an error if ACTION is not possible on WebSocket connection CONN.
+
+Signal `http-server-ws-error' after `http-server-ws-close', because that
+is a bug in the caller, and `http-server-client-disconnected' if the
+client has disconnected or the connection failed."
+  (let ((ws (process-get conn :websocket)))
+    (unless (eq (plist-get ws :state) 'open)
+      (if (plist-get ws :close-requested)
+          (let ((message (format "Cannot %s after http-server-ws-close." action)))
+            (http-server--log conn
+              (error message))
+            (signal 'http-server-ws-error (list message)))
+        (http-server--log conn
+          (debug (format "Cannot %s because the client disconnected or the connection failed"
+                         action)))
+        (http-server--signal-client-disconnected conn)))))
+
 (defun http-server-ws-send (conn type message)
   "Send MESSAGE over WebSocket connection CONN.
 
 TYPE is \\='text or \\='binary.  For text frames, MESSAGE is a multibyte
 string that will be UTF-8 encoded.  For binary frames, MESSAGE is a
-unibyte string sent as-is."
-  (let ((ws (process-get conn :websocket)))
-    (unless (eq (plist-get ws :state) 'open)
-      (signal 'http-ws-server-error '("Cannot send on closed WebSocket")))
-    (let* ((text-p (eq type 'text))
-           (opcode (if text-p #x1 #x2))
-           (payload (if text-p
-                        (encode-coding-string message 'utf-8)
-                      message)))
-      (http-server--log conn
-        (debug (format "WS %s (%d bytes)" type (length payload)))
-        (trace (http-server--prefix-lines
-                "< "
-                (concat "\n" (http-server--log-fill (http-server--log-escape payload))))))
-      (http-server--process-send-string conn (http-server-ws--build-frame opcode payload)))))
+unibyte string sent as-is.
+
+Signal `http-server-client-disconnected' if the client has disconnected
+or the connection was closed because of an error, and
+`http-server-ws-error' after `http-server-ws-close'."
+  (http-server-ws--check-open conn "send")
+  (let* ((text-p (eq type 'text))
+         (opcode (if text-p #x1 #x2))
+         (payload (if text-p
+                      (encode-coding-string message 'utf-8-unix)
+                    message)))
+    (http-server--log conn
+      (debug (format "WS %s (%d bytes)" type (length payload)))
+      (trace (http-server--prefix-lines
+              "< "
+              (concat "\n" (http-server--log-fill (http-server--log-escape payload))))))
+    (http-server--process-send-string conn (http-server-ws--build-frame opcode payload))))
 
 (cl-defun http-server-ws-ping (conn &optional (payload ""))
   "Send a ping frame over WebSocket connection CONN with optional PAYLOAD.
 
-PAYLOAD must be a unibyte string."
-  (let ((ws (process-get conn :websocket)))
-    (when (eq (plist-get ws :state) 'open)
-      (http-server--log conn
-        (debug (format "Ping (%d bytes)" (length payload)))
-        (trace (when (length> payload 0)
-                 (http-server--prefix-lines
-                  "< "
-                  (concat "\n" (http-server--log-fill (http-server--log-escape payload)))))))
-      (http-server--process-send-string conn (http-server-ws--build-frame #x9 payload)))))
+PAYLOAD must be a unibyte string.
+
+Signal `http-server-client-disconnected' if the client has disconnected
+or the connection was closed because of an error, and
+`http-server-ws-error' after `http-server-ws-close'."
+  (http-server-ws--check-open conn "ping")
+  (http-server--log conn
+    (debug (format "Ping (%d bytes)" (length payload)))
+    (trace (when (length> payload 0)
+             (http-server--prefix-lines
+              "< "
+              (concat "\n" (http-server--log-fill (http-server--log-escape payload)))))))
+  (http-server--process-send-string conn (http-server-ws--build-frame #x9 payload)))
 
 (cl-defun http-server-ws-close (conn &optional (code 1000) (reason ""))
   "Initiate the closing handshake on WebSocket connection CONN.
@@ -637,7 +665,8 @@ connection is closed."
       (let ((frame (http-server-ws--close-frame code reason)))
         (http-server--log conn
           (info (format "Close: %d %s" code (http-server--log-escape reason))))
-        (process-put conn :websocket (plist-put ws :state 'closing))
+        (setf (plist-get (process-get conn :websocket) :state) 'closing
+              (plist-get (process-get conn :websocket) :close-requested) t)
         (http-server-ws--send-close-frame conn frame)))))
 
 (provide 'http-server-ws)

@@ -423,11 +423,11 @@ Called when a Pong frame arrives@comma{} for example in response to a server-ini
 In addition to reacting to incoming messages@comma{} the server can act on WebSocket connections in three ways: it can send UTF-8 text or binary data@comma{} it can send a ping to check if the client is still available and it can close the connection.
 
 @defun http-server-ws-send conn type message
-Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames@comma{} MESSAGE is a unibyte string sent as-is. Signals an error if the connection is not in the OPEN state@comma{} for example after @code{http-server-ws-close} has been called.
+Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames@comma{} MESSAGE is a unibyte string sent as-is. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@comma{} and @code{http-server-client-disconnected} if the connection has closed otherwise@comma{} see below.
 @end defun
 
 @defun http-server-ws-ping conn &optional payload
-Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if @code{:on-pong} is set@comma{} it will be called when the Pong arrives.
+Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if @code{:on-pong} is set@comma{} it will be called when the Pong arrives. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@comma{} and @code{http-server-client-disconnected} if the connection has closed otherwise@comma{} see below.
 @end defun
 
 @defun http-server-ws-close conn &optional code reason

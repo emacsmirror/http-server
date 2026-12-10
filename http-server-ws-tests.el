@@ -779,7 +779,30 @@ This simulates two frames arriving in quick succession."
             (delete-process conn)
             (ws-await (ws-events events 'close))
             (accept-process-output nil 0.1)
-            (should (equal (ws-events events 'close) '((1006 ""))))))))))
+            (should (equal (ws-events events 'close) '((1006 "")))))
+          ;; Sending after `http-server-ws-close' is a bug in the caller
+          (should-error (http-server-ws-send server-conn 'text "x")
+                        :type 'http-server-ws-error)
+          (should-error (http-server-ws-ping server-conn)
+                        :type 'http-server-ws-error))))))
+
+(ert-deftest http-server-ws-send-after-connection-loss ()
+  "Sending after losing the connection signals `http-server-client-disconnected'."
+  (dolist (lose-connection
+           (list #'delete-process
+                 ;; Unmasked frame: protocol error
+                 (lambda (conn) (ws-raw-send conn (unibyte-string #x81 #x01 ?x)))))
+    (with-recording-ws-server server events
+      (with-raw-connection conn server
+        (ws-raw-upgrade conn)
+        (ws-await (ws-events events 'open))
+        (let ((server-conn (caar (ws-events events 'open))))
+          (funcall lose-connection conn)
+          (ws-await (ws-events events 'close))
+          (should-error (http-server-ws-send server-conn 'text "x")
+                        :type 'http-server-client-disconnected)
+          (should-error (http-server-ws-ping server-conn)
+                        :type 'http-server-client-disconnected))))))
 
 (ert-deftest http-server-ws-close-rejects-long-reason ()
   "An overlong close reason signals an error and leaves the connection open."

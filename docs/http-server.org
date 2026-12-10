@@ -326,11 +326,11 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-send conn type message ::
 
-  Send MESSAGE over WebSocket connection CONN. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames, MESSAGE is a unibyte string sent as-is. Signals an error if the connection is not in the OPEN state, for example after ~http-server-ws-close~ has been called.
+  Send MESSAGE over WebSocket connection CONN. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames, MESSAGE is a unibyte string sent as-is. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN, and ~http-server-client-disconnected~ if the connection has closed otherwise, see below.
 
 - Function: http-server-ws-ping conn &optional payload ::
 
-  Send a Ping frame on CONN. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if ~:on-pong~ is set, it will be called when the Pong arrives.
+  Send a Ping frame on CONN. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if ~:on-pong~ is set, it will be called when the Pong arrives. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN, and ~http-server-client-disconnected~ if the connection has closed otherwise, see below.
 
 - Function: http-server-ws-close conn &optional code reason ::
 
