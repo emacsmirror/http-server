@@ -2,6 +2,10 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]].
+* Unreleased
+** Fixed
+*** No Content-Length in 1xx, 204 and 304 responses
+Responses with these status codes and no body, such as =101 Switching Protocols= for WebSocket upgrades, no longer carry a =Content-Length: 0= header. A non-nil body for these status codes is now an error and sends =500 Internal Server Error= to the client.
 * 0.2.0 - 2026-11-25
 ** Added
 *** Persistent connections

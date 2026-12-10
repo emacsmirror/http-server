@@ -150,7 +150,9 @@ Unlike curl, a raw connection exposes connection reuse and closing."
         (when (<= end (point-max)) end)))
      ((search-forward "Transfer-Encoding: chunked\r\n" header-end t)
       (goto-char (- header-end 2))
-      (search-forward "\r\n0\r\n\r\n" nil t)))))
+      (search-forward "\r\n0\r\n\r\n" nil t))
+     ;; Responses without a body, such as 204 No Content
+     (t header-end))))
 
 (cl-defun raw-response (conn request &key (timeout 1))
   "Send REQUEST on CONN and return the complete response as a string."
@@ -648,6 +650,45 @@ xyz\r
     (should (respond-with (plz-server 'get server "/")
                           :status 200
                           :headers '((Content-Length . "0"))))))
+
+(ert-deftest http-server-omits-content-length-where-forbidden ()
+  ;; RFC 9110 §8.6
+  (with-server server (http-server-start
+                       :on-request (lambda (request)
+                                     `(:status ,(string-to-number
+                                                 (substring (plist-get request :path) 1))))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (dolist (status '("100" "204" "304"))
+        (let ((response (raw-response conn (format "GET /%s HTTP/1.1\r\nHost: x\r\n\r\n" status))))
+          (should (string-prefix-p (concat "HTTP/1.1 " status " ") response))
+          (should-not (raw-header response "Content-Length"))))
+      ;; Other responses without a body still announce the empty body
+      (should (equal (raw-header (raw-response conn "GET /200 HTTP/1.1\r\nHost: x\r\n\r\n")
+                                 "Content-Length")
+                     '("0"))))))
+
+(ert-deftest http-server-rejects-bodies-where-forbidden ()
+  ;; RFC 9112 §6.3: 1xx, 204 and 304 responses end after the header section
+  (with-server server (http-server-start
+                       :on-request
+                       (lambda (request)
+                         (pcase (plist-get request :path)
+                           ("/none" '(:status No-Content))
+                           ("/string" '(:status No-Content :body "x"))
+                           ("/function" `(:status Not-Modified
+                                                  :body ,(lambda (send-chunk)
+                                                           (funcall send-chunk "x"))))))
+                       :log-level 'trace)
+    (with-request-errors-ignored
+      (with-raw-connection conn server
+        (should (string-prefix-p "HTTP/1.1 204 "
+                                 (raw-response conn "GET /none HTTP/1.1\r\nHost: x\r\n\r\n")))
+        ;; Any body is an error, even an empty one
+        (dolist (path '("/string" "/function"))
+          (should (string-prefix-p
+                   "HTTP/1.1 500 "
+                   (raw-response conn (format "GET %s HTTP/1.1\r\nHost: x\r\n\r\n" path)))))))))
 
 (ert-deftest http-server-receives-chunked-body-in-pieces ()
   (with-server server (http-server-start

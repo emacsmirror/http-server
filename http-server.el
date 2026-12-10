@@ -958,23 +958,33 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
       (setq headers (cons '(Connection . "close") headers)))
     (process-put proc :close close)
 
-    ;; Validate body and add implied headers
-    (cond
-     ((stringp body)
-      (when (multibyte-string-p body)
-        (signal 'http-server-error '("Cannot send multibyte body. Encode first.")))
-      (setq headers (cons `(Content-Length . ,(number-to-string (length body))) headers)))
-     ((functionp body)
-      (setq headers (cons `(Transfer-Encoding . "chunked") headers)))
-     (t
-      (setq headers (cons `(Content-Length . "0") headers))))
-
     ;; Resolve status to a status line string
     (let ((status-line (if (stringp status)
                            status
                          (gethash status (process-get proc :known-statuses)))))
       (unless status-line
         (signal 'http-server-error (list (format "Unknown status %s" status))))
+
+      ;; Validate body and add implied headers
+      (cond
+       ;; RFC 9112 §6.3: These responses end after the header section.
+       ;; RFC 9110 §8.6: A server MUST NOT send Content-Length in 1xx
+       ;; and 204 responses, and in 304 responses it would have to
+       ;; describe the selected representation instead of the empty
+       ;; body.
+       ((let ((code (string-to-number status-line)))
+          (or (<= 100 code 199) (memql code '(204 304))))
+        (when body
+          (signal 'http-server-error
+                  (list (format "A %s response cannot have a body" status-line)))))
+       ((stringp body)
+        (when (multibyte-string-p body)
+          (signal 'http-server-error '("Cannot send multibyte body. Encode first.")))
+        (setq headers (cons `(Content-Length . ,(number-to-string (length body))) headers)))
+       ((functionp body)
+        (setq headers (cons `(Transfer-Encoding . "chunked") headers)))
+       (t
+        (setq headers (cons `(Content-Length . "0") headers))))
 
       ;; RFC9110: An origin server with a clock MUST generate a Date header field.
       (unless (assoc 'Date headers)

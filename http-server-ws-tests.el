@@ -354,7 +354,9 @@ This simulates two frames arriving in quick succession."
                  (regexp-quote
                   (concat "Sec-WebSocket-Accept: "
                           (http-server-ws--accept-key ws-upgrade-key)))
-                 response))))))
+                 response))
+        ;; RFC 9110 §8.6: No Content-Length in 1xx responses
+        (should-not (string-match-p "^Content-Length:" response))))))
 
 (ert-deftest http-server-ws-upgrade-without-handler ()
   "Without :on-websocket, upgrade requests are treated as normal HTTP."

@@ -161,7 +161,7 @@ Your request handler must respond with a plist with the following optional keys:
     (Cache-Control . "no-cache"))
 #+end_src
 
-http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one.
+http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one. Responses with status 1xx, 204 or 304 must have a ~nil~ or absent body and get neither =Content-Length= nor =Transfer-Encoding= headers.
 
 ~:body~ is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string, encode it first:
 
