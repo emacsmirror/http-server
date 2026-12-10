@@ -102,6 +102,61 @@ Set KEY to nil to omit the Sec-WebSocket-Key header."
      (while (not ,condition)
        (accept-process-output nil))))
 
+(defmacro with-recording-ws-server (server events &rest body)
+  "Bind SERVER to a WebSocket server recording its callbacks in EVENTS.
+
+EVENTS is a list of (open CONN), (message TYPE MESSAGE) and (close CODE
+REASON) entries, most recent first.  Execute BODY, then stop the server."
+  (declare (indent 2) (debug (symbolp symbolp body)))
+  `(let ((,events nil))
+     (with-server ,server
+         (http-server-start
+          :on-upgrade (http-server-ws-on-upgrade
+                       (lambda (_req)
+                         (list :on-open (lambda (conn) (push (list 'open conn) ,events))
+                               :on-message (lambda (_conn type message)
+                                             (push (list 'message type message) ,events))
+                               :on-close (lambda (_conn code reason)
+                                           (push (list 'close code reason) ,events)))))
+          :log-level 'trace)
+       ,@body)))
+
+(defun ws-events (events kind)
+  "Return the arguments of all KIND entries in EVENTS in chronological order."
+  (mapcar #'cdr (seq-filter (lambda (event) (eq (car event) kind)) (reverse events))))
+
+(cl-defun ws-client-frame (opcode payload &key (fin t))
+  "Build a masked client frame with OPCODE and a unibyte PAYLOAD below 126 bytes.
+
+Clear the FIN bit if FIN is nil."
+  (let ((masking-key (unibyte-string 1 2 3 4)))
+    (concat (unibyte-string (logior (if fin #x80 #x00) opcode)
+                            (logior #x80 (length payload)))
+            masking-key
+            ;; Masking and unmasking are the same XOR operation
+            (http-server-ws--unmask payload masking-key))))
+
+(defun ws-raw-upgrade (conn)
+  "Upgrade the raw connection CONN to WebSocket and clear its buffer."
+  (ws-raw-send conn (ws-make-upgrade-request))
+  (with-current-buffer (process-buffer conn)
+    (ws-await (progn (goto-char (point-min))
+                     (search-forward "\r\n\r\n" nil t)))
+    (erase-buffer)))
+
+(defun ws-raw-received (conn)
+  "Return everything received on the raw connection CONN so far.
+
+After the connection closes, the default sentinel appends a status
+message."
+  (with-current-buffer (process-buffer conn)
+    (buffer-string)))
+
+(defun ws-await-closed (conn)
+  "Wait until the server has closed CONN and late callbacks had a chance to run."
+  (ws-await (not (process-live-p conn)))
+  (accept-process-output nil 0.1))
+
 (ert-deftest http-server-ws-accept-key ()
   "RFC 6455 §1.3 example for Sec-WebSocket-Accept computation."
   (should (equal (http-server-ws--accept-key "dGhlIHNhbXBsZSBub25jZQ==")
@@ -649,6 +704,41 @@ This simulates two frames arriving in quick succession."
                                   (unibyte-string #x81 #x82 #x00 #x00 #x00 #x00 ?H ?i)))
         (ws-await received)
         (should (equal received "Hi"))))))
+
+;;; UTF-8
+
+(ert-deftest http-server-ws-decode-utf-8 ()
+  "Invalid UTF-8 is rejected and valid UTF-8 decoded without converting line breaks."
+  (should (equal (http-server-ws--decode-utf-8 (unibyte-string #xc3 #xa4)) "ä"))
+  (should (equal (http-server-ws--decode-utf-8 (unibyte-string #xf4 #x8f #xbf #xbf))
+                 (string #x10ffff)))
+  (should (equal (http-server-ws--decode-utf-8 "a\r\nb\rc") "a\r\nb\rc"))
+  (should (equal (http-server-ws--decode-utf-8 (unibyte-string #xef #xbb #xbf ?a))
+                 (string #xfeff ?a)))
+  (dolist (invalid (list (unibyte-string #xff)                  ; invalid byte
+                         (unibyte-string #xc3)                  ; truncated sequence
+                         (unibyte-string #xc0 #x80)             ; overlong encoding
+                         (unibyte-string #xed #xa0 #x80)        ; surrogate U+D800
+                         (unibyte-string #xf4 #x90 #x80 #x80))) ; beyond U+10FFFF
+    (should-not (http-server-ws--decode-utf-8 invalid))))
+
+(ert-deftest http-server-ws-fails-on-invalid-utf-8 ()
+  "Invalid UTF-8 in text messages and close reasons fails the connection with 1007."
+  (with-recording-ws-server server events
+    (dolist (case `((,(ws-client-frame #x1 (unibyte-string #xff #xfe)) . "Invalid UTF-8")
+                    (,(ws-client-frame #x8 (unibyte-string #x03 #xe8 #xff))
+                     . "Invalid UTF-8 in close reason")))
+      (setq events nil)
+      (with-raw-connection conn server
+        (ws-raw-upgrade conn)
+        (ws-raw-send conn (car case))
+        (ws-await-closed conn)
+        (should-not (ws-events events 'message))
+        (should (equal (ws-events events 'close) `((1007 ,(cdr case)))))
+        ;; Close frame with code 1007
+        (should (string-prefix-p (unibyte-string #x88) (ws-raw-received conn)))
+        (should (string-prefix-p (unibyte-string #x03 #xef)
+                                 (substring (ws-raw-received conn) 2)))))))
 
 (provide 'http-server-ws-tests)
 ;;; http-server-ws-tests.el ends here
