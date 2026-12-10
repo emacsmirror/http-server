@@ -528,29 +528,56 @@ This simulates two frames arriving in quick succession."
         (ws-await client-closed)
         (should client-closed)))))
 
+;; These tests use raw connections, because websocket.el sends unmasked
+;; close frames, which the server rejects with 1002 (protocol error).
 (ert-deftest http-server-ws-on-close-called-on-disconnect ()
-  ":on-close is called when the client disconnects."
-  (let (close-called close-code)
+  ":on-close is called once with 1006 when the client disconnects without a close frame."
+  (let (close-calls)
     (with-server server
         (http-server-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-close (lambda (_conn code _reason)
-                                          (setq close-called t close-code code)))))
+                                          (push code close-calls)))))
          :log-level 'trace)
-      (with-websocket ws
-          (websocket-open (http-server-url server "/" :protocol "ws"))
-        ;; Work around an Emacs bug, where it writes to a closed socket and crashes with
-        ;; SIGPIPE [1]
-        ;;
-        ;; [1] https://lists.gnu.org/archive/html/bug-gnu-emacs/2026-04/msg00506.html
-        (ws-await (eq (websocket-ready-state ws) 'open))
-        (websocket-close ws)
-        (ws-await close-called)
-        (should close-called)
-        ;; 1000 = normal closure, 1006 = abnormal (depends on timing)
-        (should (memq close-code '(1000 1006)))))))
+      (with-raw-connection conn server
+        (ws-raw-send conn (ws-make-upgrade-request))
+        (ws-wait-for-data conn)
+        (delete-process conn)
+        (ws-await close-calls)
+        ;; Give a second, erroneous call the chance to happen
+        (accept-process-output nil 0.1)
+        (should (equal close-calls '(1006)))))))
+
+(ert-deftest http-server-ws-on-close-called-on-client-close ()
+  ":on-close is called once with the client's code after a close handshake."
+  (let (close-calls)
+    (with-server server
+        (http-server-start
+         :on-upgrade (http-server-ws-on-upgrade
+                      (lambda (_req)
+                        (list :on-message #'ignore
+                              :on-close (lambda (_conn code _reason)
+                                          (push code close-calls)))))
+         :log-level 'trace)
+      (with-raw-connection conn server
+        (ws-raw-send conn (ws-make-upgrade-request))
+        (ws-wait-for-data conn)
+        (with-current-buffer (process-buffer conn)
+          (erase-buffer))
+        ;; Masked close frame with code 1000: FIN=1, opcode=8, mask=1,
+        ;; len=2, key=1 2 3 4, payload #x03 #xe8 masked
+        (ws-raw-send conn (unibyte-string #x88 #x82 1 2 3 4
+                                          (logxor #x03 1) (logxor #xe8 2)))
+        (ws-await (not (process-live-p conn)))
+        (accept-process-output nil 0.1)
+        ;; The server echoes the close frame.  The default sentinel
+        ;; appends a status message after it.
+        (should (string-prefix-p (unibyte-string #x88 #x02 #x03 #xe8)
+                                 (with-current-buffer (process-buffer conn)
+                                   (buffer-string))))
+        (should (equal close-calls '(1000)))))))
 
 (ert-deftest http-server-ws-unmasked-frame-protocol-error ()
   "Receiving an unmasked frame from a client causes a 1002 close."

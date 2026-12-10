@@ -457,8 +457,7 @@ Server frames are NOT masked per RFC 6455 §5.1."
             (http-server--process-send-string proc frame))))
 
       ;; Update state and notify.
-      (setq ws (plist-put ws :state 'closing))
-      (process-put proc :websocket ws)
+      (process-put proc :websocket (plist-put ws :state 'closing))
 
       (when on-close
         (funcall on-close proc code reason))
@@ -503,9 +502,10 @@ Sends a close frame, calls :on-close, and closes the connection."
                           reason-bytes)))
     (ignore-error http-server-client-disconnected
       (http-server--process-send-string proc (http-server-ws--build-frame #x8 payload))))
-  (when-let* ((ws (process-get proc :websocket))
-              (on-close (plist-get ws :on-close)))
-    (funcall on-close proc code (or reason "")))
+  (when-let* ((ws (process-get proc :websocket)))
+    (process-put proc :websocket (plist-put ws :state 'closing))
+    (when-let* ((on-close (plist-get ws :on-close)))
+      (funcall on-close proc code (or reason ""))))
   (http-server--close-connection proc))
 
 (defun http-server-ws--sentinel (proc event)
