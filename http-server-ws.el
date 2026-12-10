@@ -87,8 +87,10 @@ traffic.
 
 :on-close ON-CLOSE -- Called as (funcall ON-CLOSE CONN CODE REASON) when
 the connection closes, either cleanly or abnormally.  CODE is an integer
-WebSocket close code (1000 for normal closure, 1006 for abnormal
-closure without a Close frame).  REASON is a string.
+WebSocket close code: the code from the client's Close frame, 1005 if
+that frame had no code, the code of a protocol error such as 1002 or
+1007 if the server failed the connection, or 1006 if the connection
+closed without a Close frame from the client.  REASON is a string.
 
 :on-ping ON-PING -- Called as (funcall ON-PING CONN PAYLOAD) after the
 library automatically has sent a Pong in response to a client Ping.
@@ -164,6 +166,17 @@ the WebSocket connection."
            (signal 'http-server-ws-error
                    `("ON-WEBSOCKET must accept exactly 1 or exactly 2 arguments, "
                      "but accepts " ,arity))))))))
+
+;; The :state of a WebSocket connection is one of
+;;
+;; - open: Messages flow in both directions.
+;; - closing: The server has sent a close frame with
+;;   `http-server-ws-close' and waits for the client's close frame.
+;; - closed: The WebSocket connection has ended and nothing is processed
+;;   anymore.  `http-server-ws--finish' enters this state first and only
+;;   then sends the final close frame, calls :on-close and closes the
+;;   TCP connection, because a send that blocks on a full socket buffer
+;;   can run the filter and the sentinel.
 
 (defun http-server-ws--install (proc properties)
   "Switch PROC to WebSocket mode using callbacks from PROPERTIES."
@@ -345,17 +358,25 @@ Server frames are NOT masked per RFC 6455 §5.1."
 
     (http-server-ws--process-frames proc)))
 
+(defun http-server-ws--receiving-p (proc)
+  "Return non-nil if frames from PROC should still be processed."
+  (and (process-live-p proc)
+       (buffer-live-p (process-buffer proc))
+       (not (eq (plist-get (process-get proc :websocket) :state) 'closed))))
+
 (defun http-server-ws--process-frames (proc)
   "Parse and dispatch all WebSocket frames from the buffer of PROC."
   (let ((continue t))
-    (while (and continue (process-live-p proc))
+    ;; Callbacks and failures can close the connection while a chunk
+    ;; holds more frames, which must then be dropped (RFC 6455
+    ;; §7.1.7).
+    (while (and continue (http-server-ws--receiving-p proc))
       (pcase (with-current-buffer (process-buffer proc)
                (http-server-ws--parse-frame))
         ('incomplete
          (setq continue nil))
         (`(,(and code (pred numberp)) . ,reason)
-         (http-server-ws--fail proc code reason)
-         (setq continue nil))
+         (http-server-ws--fail proc code reason))
         (frame
          (let ((opcode  (plist-get frame :opcode))
                (payload (plist-get frame :payload)))
@@ -372,9 +393,7 @@ Server frames are NOT masked per RFC 6455 §5.1."
            (pcase opcode
              ((or #x0 #x1 #x2)
               (http-server-ws--handle-data-frame proc frame))
-             (#x8
-              (http-server-ws--handle-close-frame proc frame)
-              (setq continue nil))
+             (#x8 (http-server-ws--handle-close-frame proc frame))
              (#x9 (http-server-ws--handle-ping proc frame))
              (#xA (http-server-ws--handle-pong proc frame)))))))))
 
@@ -438,43 +457,34 @@ Server frames are NOT masked per RFC 6455 §5.1."
         (process-put proc :websocket ws)))))
 
 (defun http-server-ws--handle-close-frame (proc frame)
-  "Handle a close FRAME received on PROC."
-  (catch 'http-server-ws--close-frame-done
-    (let* ((payload (plist-get frame :payload))
-           (ws (process-get proc :websocket))
-           (on-close (plist-get ws :on-close))
-           code reason)
+  "Handle a close FRAME received on PROC.
 
-      ;; Parse optional close code and reason per RFC 6455 §5.5.1.
-      (cond
-       ((= (length payload) 0)
-        (setq code 1005 reason ""))
-       ((= (length payload) 1)
-        ;; Malformed: single byte is not a valid close code.
-        (http-server-ws--fail proc 1002 "Malformed close frame")
-        (throw 'http-server-ws--close-frame-done nil))
-       (t
-        (setq code (logior (ash (aref payload 0) 8) (aref payload 1)))
-        (setq reason (http-server-ws--decode-utf-8 (substring payload 2)))
-        (unless reason
-          ;; RFC 6455 §8.1
-          (http-server-ws--fail proc 1007 "Invalid UTF-8 in close reason")
-          (throw 'http-server-ws--close-frame-done nil))))
-
-      ;; Echo close frame if we are still open. RFC 6455 §5.5.1.
-      (when (eq (plist-get ws :state) 'open)
-        (let* ((close-payload (unibyte-string (ash code -8) (logand code #xff)))
-               (frame (http-server-ws--build-frame #x8 close-payload)))
-          (ignore-error http-server-client-disconnected
-            (http-server--process-send-string proc frame))))
-
-      ;; Update state and notify.
-      (process-put proc :websocket (plist-put ws :state 'closing))
-
-      (when on-close
-        (funcall on-close proc code reason))
-
-      (http-server--close-connection proc))))
+Complete the closing handshake if the close code and reason are valid,
+and fail the connection otherwise."
+  (let ((payload (plist-get frame :payload)))
+    ;; Parse optional close code and reason per RFC 6455 §5.5.1.
+    (pcase (length payload)
+      (0
+       ;; RFC 6455 §7.1.5: The close code is considered to be 1005
+       (http-server-ws--finish proc 1005 ""))
+      (1
+       (http-server-ws--fail proc 1002 "Malformed close frame"))
+      (_
+       (let ((code (logior (ash (aref payload 0) 8) (aref payload 1)))
+             (reason (http-server-ws--decode-utf-8 (substring payload 2))))
+         (cond
+          ;; RFC 6455 §7.4.1 and §7.4.2, and the IANA WebSocket Close Code
+          ;; Number Registry, which adds 1012-1014: 1004 is reserved, 1005,
+          ;; 1006 and 1015 must not be sent, 1016-2999 are unassigned, and
+          ;; 3000-4999 are for libraries, applications and private use.
+          ((not (or (<= 1000 code 1003) (<= 1007 code 1014) (<= 3000 code 4999)))
+           (http-server-ws--fail proc 1002 (format "Invalid close code %d" code)))
+          ((not reason)
+           ;; RFC 6455 §8.1
+           (http-server-ws--fail proc 1007 "Invalid UTF-8 in close reason"))
+          (t
+           ;; RFC 6455 §5.5.1: An endpoint typically echoes only the code
+           (http-server-ws--finish proc code reason :send-reason nil))))))))
 
 (defun http-server-ws--handle-ping (proc frame)
   "Handle a ping FRAME on PROC by sending a pong and calling :on-ping."
@@ -502,45 +512,79 @@ Server frames are NOT masked per RFC 6455 §5.1."
 
 ;;; §7: Closing the Connection
 
-(defun http-server-ws--fail (proc code &optional reason)
-  "Fail the WebSocket connection on PROC with status CODE and REASON.
+(defun http-server-ws--close-frame (&optional code reason)
+  "Build a close frame with CODE and REASON.
 
-Sends a close frame, calls :on-close, and closes the connection."
-  (http-server--log proc
-    (error (format "WebSocket failure: %d %s" code
-                   (http-server--log-escape (or reason "")))))
-  (let* ((reason-bytes (encode-coding-string (or reason "") 'utf-8))
-         (payload (concat (unibyte-string (ash code -8) (logand code #xff))
-                          reason-bytes)))
-    (ignore-error http-server-client-disconnected
-      (http-server--process-send-string proc (http-server-ws--build-frame #x8 payload))))
-  (when-let* ((ws (process-get proc :websocket)))
-    (process-put proc :websocket (plist-put ws :state 'closing))
-    (when-let* ((on-close (plist-get ws :on-close)))
-      (funcall on-close proc code (or reason ""))))
-  (http-server--close-connection proc))
+Without CODE, build a close frame without a payload.  Signal
+`http-server-ws-error' if REASON is longer than 123 bytes in UTF-8."
+  (http-server-ws--build-frame
+   #x8 (if code
+           (concat (unibyte-string (logand (ash code -8) #xff) (logand code #xff))
+                   (encode-coding-string (or reason "") 'utf-8-unix))
+         "")))
+
+(defun http-server-ws--send-close-frame (proc frame)
+  "Send the close FRAME on PROC.
+
+Ignore if the client has already disconnected, because the connection is
+closing anyway."
+  (ignore-error http-server-client-disconnected
+    (http-server--process-send-string proc frame)))
+
+(cl-defun http-server-ws--finish (proc code reason &key (send-reason t))
+  "Close the WebSocket connection PROC with close CODE and REASON.
+
+Send a close frame with CODE, and REASON if SEND-REASON is non-nil,
+unless the server has already sent one, then call :on-close and close
+the connection.  Do nothing but close the connection if it is already
+closed."
+  (let* ((ws (process-get proc :websocket))
+         (state (plist-get ws :state)))
+    (unwind-protect
+        (unless (eq state 'closed)
+          (process-put proc :websocket (plist-put ws :state 'closed))
+          ;; RFC 6455 §7.4.1: 1005 and 1006 must not be sent in a close
+          ;; frame
+          (when (and (eq state 'open) (process-live-p proc) (/= code 1006))
+            (http-server-ws--send-close-frame
+             proc (if (= code 1005)
+                      (http-server-ws--close-frame)
+                    (http-server-ws--close-frame code (when send-reason reason)))))
+          (when-let* ((on-close (plist-get ws :on-close)))
+            (funcall on-close proc code reason)))
+      (http-server--close-connection proc))))
+
+(defun http-server-ws--fail (proc code &optional reason)
+  "Fail the WebSocket connection on PROC with close CODE and REASON.
+
+Send a close frame unless the server has already sent one, call
+:on-close and close the connection right away.  RFC 6455 §7.1.7 forbids
+waiting for the client's close frame or processing any further data.  Do
+nothing if the connection is already closed."
+  (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
+    (http-server--log proc
+      (error (format "WebSocket failure: %d %s" code
+                     (http-server--log-escape (or reason "")))))
+    (http-server-ws--finish proc code (or reason ""))))
 
 (defun http-server-ws--sentinel (proc event)
   "Sentinel for WebSocket connections on PROC receiving EVENT.
 
-Called when the underlying TCP connection closes or errors.  Calls
-:on-close with code 1006 (abnormal closure) if the connection was still
-open."
+Called when the underlying TCP connection closes or errors.  Unless the
+connection is already closed, it closed without a close frame from the
+client, so call :on-close with code 1006 (abnormal closure)."
   (unless (string-prefix-p "open" event)
     (http-server--log proc
       (trace (format "Process event: %s" (string-trim event))))
-    (when-let* ((ws (process-get proc :websocket))
-                (on-close (plist-get ws :on-close))
-                (state (plist-get ws :state)))
-      (pcase state
-        ;; TCP dropped without a close handshake — abnormal per RFC 6455 §7.1.5.
-        ('open
-         (http-server--log proc (info "Abnormal closure (1006)"))
-         (funcall on-close proc 1006 ""))
-        ;; Close handshake completed, TCP teardown is expected.
-        ('closing
-         (http-server--log proc (trace "TCP closed after close handshake")))))
-    (http-server--close-connection proc)))
+    (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
+      ;; RFC 6455 §7.1.5: Without a close frame from the client, the
+      ;; close code is 1006, even if the server has sent a close frame
+      (http-server--log proc
+        (info (if (process-get proc :closed-by-server)
+                  ;; For example `http-server-stop'
+                  "Connection closed by the server without closing handshake (1006)"
+                "Abnormal closure (1006)"))))
+    (http-server-ws--finish proc 1006 "")))
 
 ;;; Public API
 
@@ -583,21 +627,18 @@ PAYLOAD must be a unibyte string."
   "Initiate the closing handshake on WebSocket connection CONN.
 
 CODE defaults to 1000 (normal closure).  REASON is an optional human-
-readable string.  After sending the close frame the connection waits for
-the client's echoed close before the TCP connection is closed."
+readable string of at most 123 bytes in UTF-8.  After sending the close
+frame the connection waits for the client's echoed close before the TCP
+connection is closed."
   (let ((ws (process-get conn :websocket)))
-    (unless (eq (plist-get ws :state) 'closing)
-      (let* ((reason-bytes (encode-coding-string reason 'utf-8))
-             (payload (concat (unibyte-string (logand (ash code -8) #xff)
-                                              (logand code #xff))
-                              reason-bytes)))
+    (when (eq (plist-get ws :state) 'open)
+      ;; Build the frame first, so that an overlong REASON signals an
+      ;; error before the state changes
+      (let ((frame (http-server-ws--close-frame code reason)))
         (http-server--log conn
           (info (format "Close: %d %s" code (http-server--log-escape reason))))
         (process-put conn :websocket (plist-put ws :state 'closing))
-        ;; We want to close anyway, so it doesn't matter if the client has closed the
-        ;; connection already
-        (ignore-error http-server-client-disconnected
-          (http-server--process-send-string conn (http-server-ws--build-frame #x8 payload)))))))
+        (http-server-ws--send-close-frame conn frame)))))
 
 (provide 'http-server-ws)
 ;;; http-server-ws.el ends here

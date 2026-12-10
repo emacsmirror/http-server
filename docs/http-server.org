@@ -311,7 +311,7 @@ The supported properties and callbacks for WebSockets are
 
 - ~:on-open (CONN)~ :: Called immediately after the upgrade is complete and the =101= response has been sent.
 
-- ~:on-close (CONN CODE REASON)~ :: Called when the connection closes, either cleanly or abnormally. CODE is an integer WebSocket close code (~1000~ for normal closure, ~1006~ for abnormal closure without a Close frame). REASON is a string.
+- ~:on-close (CONN CODE REASON)~ :: Called when the connection closes, either cleanly or abnormally. CODE is an integer WebSocket close code: the code from the client's Close frame, ~1005~ if that frame had no code, the code of a protocol error such as ~1002~ or ~1007~ that made the server fail the connection, or ~1006~ if the connection closed without a Close frame from the client. REASON is a string.
 
 - ~:on-ping (CONN PAYLOAD)~ :: Called after the library automatically sends a Pong in response to a client Ping. PAYLOAD is a unibyte string.
 
@@ -334,7 +334,7 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-close conn &optional code reason ::
 
-  Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called.
+  Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
 
 ~http-server-ws-send~ and ~http-server-ws-ping~ signal ~http-server-client-disconnected~ if the underlying connection is closed, for example due to client timeout. See [[*Client Disconnection]].
 

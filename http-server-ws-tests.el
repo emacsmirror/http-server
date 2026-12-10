@@ -586,7 +586,7 @@ This simulates two frames arriving in quick succession."
 ;; These tests use raw connections, because websocket.el sends unmasked
 ;; close frames, which the server rejects with 1002 (protocol error).
 (ert-deftest http-server-ws-on-close-called-on-disconnect ()
-  ":on-close is called once with 1006 when the client disconnects without a close frame."
+  ":on-close gets 1006 when the client disconnects without a close frame."
   (let (close-calls)
     (with-server server
         (http-server-start
@@ -604,35 +604,6 @@ This simulates two frames arriving in quick succession."
         ;; Give a second, erroneous call the chance to happen
         (accept-process-output nil 0.1)
         (should (equal close-calls '(1006)))))))
-
-(ert-deftest http-server-ws-on-close-called-on-client-close ()
-  ":on-close is called once with the client's code after a close handshake."
-  (let (close-calls)
-    (with-server server
-        (http-server-start
-         :on-upgrade (http-server-ws-on-upgrade
-                      (lambda (_req)
-                        (list :on-message #'ignore
-                              :on-close (lambda (_conn code _reason)
-                                          (push code close-calls)))))
-         :log-level 'trace)
-      (with-raw-connection conn server
-        (ws-raw-send conn (ws-make-upgrade-request))
-        (ws-wait-for-data conn)
-        (with-current-buffer (process-buffer conn)
-          (erase-buffer))
-        ;; Masked close frame with code 1000: FIN=1, opcode=8, mask=1,
-        ;; len=2, key=1 2 3 4, payload #x03 #xe8 masked
-        (ws-raw-send conn (unibyte-string #x88 #x82 1 2 3 4
-                                          (logxor #x03 1) (logxor #xe8 2)))
-        (ws-await (not (process-live-p conn)))
-        (accept-process-output nil 0.1)
-        ;; The server echoes the close frame.  The default sentinel
-        ;; appends a status message after it.
-        (should (string-prefix-p (unibyte-string #x88 #x02 #x03 #xe8)
-                                 (with-current-buffer (process-buffer conn)
-                                   (buffer-string))))
-        (should (equal close-calls '(1000)))))))
 
 (ert-deftest http-server-ws-unmasked-frame-protocol-error ()
   "Receiving an unmasked frame from a client causes a 1002 close."
@@ -739,6 +710,121 @@ This simulates two frames arriving in quick succession."
         (should (string-prefix-p (unibyte-string #x88) (ws-raw-received conn)))
         (should (string-prefix-p (unibyte-string #x03 #xef)
                                  (substring (ws-raw-received conn) 2)))))))
+
+;;; Closing and failing connections
+
+(ert-deftest http-server-ws-protocol-errors-drop-later-frames ()
+  "Protocol errors fail the connection with 1002 and drop all frames after them."
+  (with-recording-ws-server server events
+    (dolist (case `((,(unibyte-string #x81 #x01 ?x) . "Client frame not masked")
+                    (,(ws-client-frame #x0 "x") . "Continuation without start")
+                    (,(concat (ws-client-frame #x1 "a" :fin nil) (ws-client-frame #x1 "b"))
+                     . "Interleaved data frame")))
+      (setq events nil)
+      (with-raw-connection conn server
+        (ws-raw-upgrade conn)
+        ;; RFC 6455 §7.1.7: A valid message in the same chunk after the
+        ;; error must not be processed
+        (ws-raw-send conn (concat (car case) (ws-client-frame #x1 "after")))
+        (ws-await-closed conn)
+        (should-not (ws-events events 'message))
+        (should (equal (ws-events events 'close) `((1002 ,(cdr case)))))))))
+
+(ert-deftest http-server-ws-handles-client-close-frames ()
+  "Client close frames with valid or no codes are echoed, others fail with 1002."
+  (with-recording-ws-server server events
+    (cl-flet ((close-with (payload)
+                (setq events nil)
+                (with-raw-connection conn server
+                  (ws-raw-upgrade conn)
+                  (ws-raw-send conn (ws-client-frame #x8 payload))
+                  (ws-await (not (process-live-p conn)))
+                  (ws-raw-received conn))))
+      ;; RFC 6455 §7.4.1: 1005 must not be sent in a close frame
+      (should (string-prefix-p (unibyte-string #x88 #x00) (close-with "")))
+      (should (equal (ws-events events 'close) '((1005 ""))))
+      (dolist (code '(1000 1003 1007 3000 4999))
+        (let ((code-bytes (unibyte-string (ash code -8) (logand code #xff))))
+          (should (string-prefix-p (concat (unibyte-string #x88 #x02) code-bytes)
+                                   (close-with code-bytes)))
+          (should (equal (ws-events events 'close) `((,code ""))))))
+      (dolist (code '(1004 1005 1016 5000))
+        (let ((received (close-with (unibyte-string (ash code -8) (logand code #xff)))))
+          ;; Close frame with code 1002
+          (should (string-prefix-p (unibyte-string #x88) received))
+          (should (string-prefix-p (unibyte-string #x03 #xea) (substring received 2)))
+          (should (equal (ws-events events 'close)
+                         `((1002 ,(format "Invalid close code %d" code))))))))))
+
+(ert-deftest http-server-ws-server-initiated-close-reports-client-code ()
+  "A server close reports the client's code if it replies and 1006 if it disconnects."
+  (dolist (reply-p '(t nil))
+    (with-recording-ws-server server events
+      (with-raw-connection conn server
+        (ws-raw-upgrade conn)
+        (ws-await (ws-events events 'open))
+        (let ((server-conn (caar (ws-events events 'open))))
+          (http-server-ws-close server-conn 1001 "going away")
+          (ws-await (length> (ws-raw-received conn) 0))
+          (should (string-prefix-p (concat (unibyte-string #x88 12 #x03 #xe9) "going away")
+                                   (ws-raw-received conn)))
+          (if reply-p
+              (progn
+                (ws-raw-send conn (ws-client-frame #x8 (unibyte-string #x03 #xe8)))
+                (ws-await-closed conn)
+                ;; No echo of the client's close frame
+                (should-not (string-prefix-p (unibyte-string #x88)
+                                             (substring (ws-raw-received conn) 14)))
+                (should (equal (ws-events events 'close) '((1000 "")))))
+            (delete-process conn)
+            (ws-await (ws-events events 'close))
+            (accept-process-output nil 0.1)
+            (should (equal (ws-events events 'close) '((1006 ""))))))))))
+
+(ert-deftest http-server-ws-close-rejects-long-reason ()
+  "An overlong close reason signals an error and leaves the connection open."
+  (with-recording-ws-server server events
+    (with-raw-connection conn server
+      (ws-raw-upgrade conn)
+      (ws-await (ws-events events 'open))
+      (let ((server-conn (caar (ws-events events 'open))))
+        (should-error (http-server-ws-close server-conn 1000 (make-string 124 ?x))
+                      :type 'http-server-ws-error)
+        (http-server-ws-send server-conn 'text "still open")
+        (ws-await (length> (ws-raw-received conn) 0))
+        (should (string-prefix-p (concat (unibyte-string #x81 10) "still open")
+                                 (ws-raw-received conn)))
+        (with-current-buffer (process-buffer conn)
+          (erase-buffer))
+        ;; 2 bytes for the code and 123 for the reason are the maximum
+        (http-server-ws-close server-conn 1000 (make-string 123 ?x))
+        (ws-await (length> (ws-raw-received conn) 0))
+        (should (string-prefix-p (unibyte-string #x88 125) (ws-raw-received conn)))))))
+
+(ert-deftest http-server-ws-on-close-on-server-stop ()
+  ":on-close gets 1006 when the server stops, and the log blames the server."
+  (let* ((close-calls nil)
+         (server (http-server-start
+                  :kill-log-buffer nil
+                  :on-upgrade (http-server-ws-on-upgrade
+                               (lambda (_req)
+                                 (list :on-message #'ignore
+                                       :on-close (lambda (_conn code _reason)
+                                                   (push code close-calls)))))
+                  :log-level 'trace))
+         (log-buffer (http-server-log-buffer server)))
+    (unwind-protect
+        (with-raw-connection conn server
+          (ws-raw-upgrade conn)
+          (http-server-stop server)
+          (accept-process-output nil 0.1)
+          (should (equal close-calls '(1006)))
+          (with-current-buffer log-buffer
+            (goto-char (point-min))
+            (should (search-forward "closed by the server" nil t))
+            (goto-char (point-min))
+            (should-not (search-forward "Abnormal closure" nil t))))
+      (kill-buffer log-buffer))))
 
 (provide 'http-server-ws-tests)
 ;;; http-server-ws-tests.el ends here

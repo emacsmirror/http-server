@@ -10,6 +10,8 @@ Responses with these status codes and no body, such as =101 Switching Protocols=
 When http-server-ws fails a connection because of a protocol error, ~:on-close~ is now called only once with the actual close code, for example 1002, instead of a second time with 1006.
 *** UTF-8 in WebSocket text messages
 Text messages and close reasons with invalid UTF-8 now fail the connection with close code 1007, as RFC 6455 §8.1 requires instead of getting passed to ~:on-message~ as raw bytes. CR and CRLF line breaks in text messages are no longer converted to LF.
+*** Various corner cases when closing WebSockets
+If the client disconnects instead of answering ~http-server-ws-close~, ~:on-close~ is now called with 1006 instead of not at all. A close frame without a code is echoed without a code instead of with the reserved code 1005, and close frames with reserved or unassigned codes fail the connection with 1002. A reason longer than 123 bytes in ~http-server-ws-close~ no longer leaves the connection half-closed.
 * 0.2.0 - 2026-11-25
 ** Added
 *** Persistent connections

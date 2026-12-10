@@ -400,7 +400,7 @@ Called when a complete message arrives. TYPE is @code{'text} or @code{'binary}. 
 Called immediately after the upgrade is complete and the @samp{101} response has been sent.
 
 @item @code{:on-close (CONN CODE REASON)}
-Called when the connection closes@comma{} either cleanly or abnormally. CODE is an integer WebSocket close code (@code{1000} for normal closure@comma{} @code{1006} for abnormal closure without a Close frame). REASON is a string.
+Called when the connection closes@comma{} either cleanly or abnormally. CODE is an integer WebSocket close code: the code from the client's Close frame@comma{} @code{1005} if that frame had no code@comma{} the code of a protocol error such as @code{1002} or @code{1007} that made the server fail the connection@comma{} or @code{1006} if the connection closed without a Close frame from the client. REASON is a string.
 
 @item @code{:on-ping (CONN PAYLOAD)}
 Called after the library automatically sends a Pong in response to a client Ping. PAYLOAD is a unibyte string.
@@ -431,7 +431,7 @@ Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125
 @end defun
 
 @defun http-server-ws-close conn &optional code reason
-Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called.
+Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
 @end defun
 
 @code{http-server-ws-send} and @code{http-server-ws-ping} signal @code{http-server-client-disconnected} if the underlying connection is closed@comma{} for example due to client timeout. See @ref{Client Disconnection}.
