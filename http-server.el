@@ -368,7 +368,13 @@ strings."
             (dolist (name http-server-headers)
               (puthash (downcase (symbol-name name)) name h))
             (dolist (name extra-headers h)
-              (puthash (downcase (symbol-name name)) name h))))
+              (let* ((key (downcase (symbol-name name)))
+                     (known (gethash key h name)))
+                ;; Only one of the symbols could ever be in a request
+                (unless (eq known name)
+                  (signal 'http-server-error
+                          (list (format "Extra header %s clashes with %s" name known))))
+                (puthash key name h)))))
          (known-statuses
           (let ((h (make-hash-table :test 'eq :size (* 2 (length http-server-status-codes-and-phrases)))))
             (dolist (info http-server-status-codes-and-phrases h)
