@@ -1192,6 +1192,47 @@ They run in order of registration, even if one of them fails."
 
 ;;; Security
 
+(ert-deftest http-server-parse-header-with-invalid-byte-in-linear-time ()
+  "A long header value ending in an invalid byte must not backtrack exponentially."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "GET / HTTP/1.1\r\nX: " (make-string 32 ?a) "\xff\r\n\r\n")
+    (let* ((start (float-time))
+           (result (http-server--parse-http-request)))
+      (should (equal (car result) 'Bad-Request))
+      (should (< (- (float-time) start) 0.5)))))
+
+(ert-deftest http-server-parse-header-with-long-whitespace-in-linear-time ()
+  "Long runs of whitespace in header values must not take quadratic time."
+  (let ((spaces (make-string 100000 ?\s)))
+    (pcase-dolist (`(,value . ,expected)
+                   `((,(concat spaces "\x01") . nil)
+                     (,(concat spaces "a" spaces "\x01") . nil)
+                     (,spaces . "")
+                     (,(concat "a" spaces "b" spaces) . ,(concat "a" spaces "b"))))
+      (with-temp-buffer
+        (set-buffer-multibyte nil)
+        (insert "GET / HTTP/1.1\r\nX:" value "\r\n\r\n")
+        (let* ((start (float-time))
+               (result (http-server--parse-http-request)))
+          (if expected
+              (should (equal (plist-get result :headers) `(("X" . ,expected))))
+            (should (equal (car result) 'Bad-Request)))
+          (should (< (- (float-time) start) 0.5)))))))
+
+(ert-deftest http-server-parse-header-values-surrounded-by-tabs ()
+  "Optional whitespace around values includes tabs, see RFC 9110 §5.6.3."
+  (with-temp-buffer
+    (insert "GET / HTTP/1.1\r\nX:\t a \t\r\n\r\n")
+    (should (equal (plist-get (http-server--parse-http-request) :headers)
+                   '(("X" . "a"))))))
+
+(ert-deftest http-server-parse-header-values-with-inner-whitespace ()
+  (with-temp-buffer
+    (insert "GET / HTTP/1.1\r\nX:   a \t b  \r\nY:\r\n\r\n")
+    (should (equal (plist-get (http-server--parse-http-request) :headers)
+                   '(("X" . "a \t b") ("Y" . ""))))))
+
 (ert-deftest http-server-rejects-response-splitting ()
   (let ((responses
          '(("/value" . (:headers ((Location . "/x\r\nSet-Cookie: evil=1"))))

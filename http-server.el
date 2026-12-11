@@ -721,17 +721,24 @@ until the current one has been processed."
   "Regexp matching valid request lines.")
 
 (defconst http-server--header-line-regexp
-  (rx-let ((field-vchar (any (?\x21 . ?\x7E)))
-           (field-content (seq field-vchar
-                               (opt (+ (or (any ?\s ?\t) field-vchar))
-                                    field-vchar)))
+  (rx-let ((ows (* (any ?\s ?\t)))
+           ;; RFC 9110 §5.5 also allows obs-text, but only for
+           ;; backwards compatibility
+           (field-vchar (any (?\x21 . ?\x7E)))
+           ;; This is a different formulation of the syntax in RFC
+           ;; 9110 §5.5 to prevent exponential matching time on
+           ;; invalid values such as aaaa...aaa\xff.
+           (field-content (seq field-vchar (* ows field-vchar)))
            (token (one-or-more (or ?! ?# ?$ ?% ?& ?' ?*
                                    ?+ ?- ?. ?^ ?_ ?` ?| ?~
                                    digit (any "a-z" "A-Z")))))
     (rx (group-n 1 token)
-        ":" (* ?\s)
-        (group-n 2 (* field-content))
-        (* ?\s) ?\r?\n))
+        ":" ows
+        ;; The trailing OWS is inside the optional group, because
+        ;; adjacent leading and trailing OWS around an empty value
+        ;; would make matching time quadratic on invalid values
+        (opt (group-n 2 field-content) ows)
+        ?\r?\n))
   "Regexp matching valid header lines.")
 
 (defconst http-server--chunk-regexp
@@ -775,7 +782,7 @@ body."
 
       ;; Parse headers
       (while (looking-at http-server--header-line-regexp)
-        (push `(,(match-string 1) . ,(match-string 2)) headers)
+        (push `(,(match-string 1) . ,(or (match-string 2) "")) headers)
         (goto-char (match-end 0)))
       (when (not (looking-at "\r\n"))
         ;; Whatever we are looking at is neither a valid header line nor the end of the
