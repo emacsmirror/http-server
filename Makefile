@@ -1,6 +1,6 @@
 EMACS ?= emacs
 
-EL_FILES = $(filter-out %-tests.el, $(wildcard *.el))
+EL_FILES = $(wildcard *.el)
 
 # Install plz directly from the git repo instead of GNU ELPA, because of this unreleased
 # commit [1], which allows arbitrary methods such as TRACE.
@@ -67,10 +67,10 @@ test: lint
 		--eval $(INIT_PACKAGES) \
 		-l http-server.el \
 		-l http-server-ws.el \
-		-l http-server-tests.el \
-		-l http-server-ws-tests.el \
+		-l test/http-server-tests.el \
+		-l test/http-server-ws-tests.el \
 		--eval "(ert-run-tests-batch-and-exit '${TEST_SELECTOR})"
 
 clean:
-	rm -f docs/http-server.info docs/dir *.elc
+	rm -f docs/http-server.info docs/dir *.elc test/*.elc
 	rm -rf .deps
