@@ -1190,6 +1190,48 @@ They run in order of registration, even if one of them fails."
       (wait-for reasons)
       (should (equal reasons '(client))))))
 
+;;; Security
+
+(ert-deftest http-server-rejects-response-splitting ()
+  (let ((responses
+         '(("/value" . (:headers ((Location . "/x\r\nSet-Cookie: evil=1"))))
+           ("/value-lf" . (:headers ((Location . "/x\nSet-Cookie: evil=1"))))
+           ("/value-nul" . (:headers ((Location . "/x\0"))))
+           ("/name" . (:headers (("X-A: b\r\nSet-Cookie: evil=1\r\nX-B" . "c"))))
+           ("/name-symbol" . (:headers ((|X-A:b| . "c"))))
+           ("/value-ctl" . (:headers ((Location . "/x\x01"))))
+           ("/status" . (:status "200 OK\r\nSet-Cookie: evil=1"))
+           ("/status-format" . (:status "OK")))))
+    (with-server server (http-server-start
+                         :on-request (lambda (request)
+                                       (cdr (assoc (plist-get request :path) responses)))
+                         :log-level 'trace)
+      (with-request-errors-ignored
+        (with-raw-connection conn server
+          (dolist (path (mapcar #'car responses))
+            (let ((response (raw-response
+                             conn (format "GET %s HTTP/1.1\r\nHost: x\r\n\r\n" path))))
+              (should (string-prefix-p "HTTP/1.1 500 " response))
+              (should-not (string-match-p "evil" response)))))))))
+
+(ert-deftest http-server-accepts-status-without-reason-phrase ()
+  (with-server server (http-server-start
+                       :on-request (lambda (_request) '(:status "299"))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (should (string-prefix-p "HTTP/1.1 299\r\n"
+                               (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))))))
+
+(ert-deftest http-server-accepts-valid-headers-and-status ()
+  (with-server server (http-server-start
+                       :on-request (lambda (_request)
+                                     '( :status "418 I'm a teapot"
+                                        :headers ((X-Custom . "a b\tc") (Empty . ""))))
+                       :log-level 'trace)
+    (should (respond-with (plz-server 'get server "/")
+                          :status 418
+                          :headers '((X-Custom . "a b\tc"))))))
+
 ;;; HEAD requests
 
 (ert-deftest http-server-head-response-has-no-body ()

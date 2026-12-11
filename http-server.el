@@ -970,6 +970,38 @@ other error aborts the response, see `http-server--abort-response'."
       ((error (lambda (err) (http-server--abort-response proc err))))
     (http-server--write-response proc response :upgrade upgrade)))
 
+(defconst http-server--status-line-regexp
+  (rx string-start (= 3 digit) (opt ?\s (* (not (any (?\0 . ?\x08) (?\n . ?\x1f) ?\x7f)))) string-end)
+  "Regexp matching valid status lines without the HTTP version.")
+
+(defconst http-server--field-name-regexp
+  (rx string-start
+      (one-or-more (or ?! ?# ?$ ?% ?& ?' ?* ?+ ?- ?. ?^ ?_ ?` ?| ?~
+                       digit (any "a-z" "A-Z")))
+      string-end)
+  "Regexp matching valid header field names.")
+
+(defconst http-server--field-value-regexp
+  (rx string-start (* (not (any (?\0 . ?\x08) (?\n . ?\x1f) ?\x7f))) string-end)
+  "Regexp matching header field values without line breaks.")
+
+(defun http-server--validate-response-head (status-line headers)
+  "Signal `http-server-error' if STATUS-LINE or HEADERS are invalid.
+
+Reject names that are not tokens and control characters other than tab
+in the status line or values, so that handler-provided data, such as
+decoded request paths, cannot split the response."
+  (unless (string-match-p http-server--status-line-regexp status-line)
+    (signal 'http-server-error (list (format "Invalid status line %S" status-line))))
+  (pcase-dolist (`(,name . ,value) headers)
+    (unless (and (symbolp name)
+                 (string-match-p http-server--field-name-regexp (symbol-name name)))
+      (signal 'http-server-error (list (format "Invalid header name %S" name))))
+    (unless (and (stringp value)
+                 (string-match-p http-server--field-value-regexp value))
+      (signal 'http-server-error
+              (list (format "Invalid value %S for header %s" value name))))))
+
 (cl-defun http-server--write-response (proc response &key upgrade)
   "Write RESPONSE to PROC without checking the state or handling errors.
 
@@ -994,6 +1026,7 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
                          (gethash status (process-get proc :known-statuses)))))
       (unless status-line
         (signal 'http-server-error (list (format "Unknown status %s" status))))
+      (http-server--validate-response-head status-line headers)
 
       ;; Validate body and add implied headers
       (cond
