@@ -158,7 +158,7 @@ If KILL-LOG-BUFFER is @code{t} (the default)@comma{} the log buffer is killed wh
 
 If KILL-CONNECTION-BUFFERS is @code{t} (the default)@comma{} connection buffers are killed when connections close.
 
-DEFAULT-STATUS is the status code used when the request handler returns a response without @code{:status}. It defaults to @code{Not-Found}.
+DEFAULT-STATUS is the status code used when the request handler returns a response without @code{:status}. It defaults to @code{OK}.
 
 By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Unknown methods in a request are rejected with @samp{400 Bad Request}.
 
@@ -270,7 +270,7 @@ Your request handler must respond with a plist with the following optional keys:
   :body BODY)
 @end lisp
 
-@code{:status} is the HTTP status code@comma{} specified as a symbol@comma{} an integer@comma{} or a string. As a symbol@comma{} use the reason phrase with spaces replaced by hyphens@comma{} such as @code{OK}@comma{} @code{Not-Found}@comma{} @code{Internal-Server-Error}. As an integer@comma{} use the numeric code@comma{} such as @code{200}@comma{} @code{404}@comma{} @code{500}. As a string@comma{} pass a full status line like @code{"418 I'm a Teapot"} for non-standard status codes. If @code{:status} is omitted@comma{} the server responds with the @code{:default-status} configured in @code{http-server-start} (which defaults to @code{Not-Found}). See @code{http-server-status-codes-and-phrases} for all supported symbol and integer codes.
+@code{:status} is the HTTP status code@comma{} specified as a symbol@comma{} an integer@comma{} or a string. As a symbol@comma{} use the reason phrase with spaces replaced by hyphens@comma{} such as @code{OK}@comma{} @code{Not-Found}@comma{} @code{Internal-Server-Error}. As an integer@comma{} use the numeric code@comma{} such as @code{200}@comma{} @code{404}@comma{} @code{500}. As a string@comma{} pass a full status line like @code{"418 I'm a Teapot"} for non-standard status codes. If @code{:status} is omitted@comma{} the server responds with the @code{:default-status} configured in @code{http-server-start} (which defaults to @code{OK}). See @code{http-server-status-codes-and-phrases} for all supported symbol and integer codes.
 
 @code{:headers} is an alist of @code{(NAME . VALUE)} pairs where NAME is a symbol and VALUE is a string@comma{} for example:
 

@@ -83,7 +83,7 @@ Stop it with:
 
   If KILL-CONNECTION-BUFFERS is ~t~ (the default), connection buffers are killed when connections close.
 
-  DEFAULT-STATUS is the status code used when the request handler returns a response without ~:status~. It defaults to ~Not-Found~.
+  DEFAULT-STATUS is the status code used when the request handler returns a response without ~:status~. It defaults to ~OK~.
 
   By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Unknown methods in a request are rejected with =400 Bad Request=.
 
@@ -181,7 +181,7 @@ Your request handler must respond with a plist with the following optional keys:
     :body BODY)
 #+end_src
 
-~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. If ~:status~ is omitted, the server responds with the ~:default-status~ configured in ~http-server-start~ (which defaults to ~Not-Found~). See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
+~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. If ~:status~ is omitted, the server responds with the ~:default-status~ configured in ~http-server-start~ (which defaults to ~OK~). See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
 
 ~:headers~ is an alist of ~(NAME . VALUE)~ pairs where NAME is a symbol and VALUE is a string, for example:
 

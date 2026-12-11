@@ -246,7 +246,7 @@ Useful for logging of long messages and binary blobs."
           log-level
           (kill-log-buffer t)
           (kill-connection-buffers t)
-          (default-status 'Not-Found)
+          (default-status 'OK)
           extra-methods
           extra-headers
           (unknown-headers #'ignore))

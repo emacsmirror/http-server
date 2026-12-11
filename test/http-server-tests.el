@@ -1368,7 +1368,7 @@ They run in order of registration, even if one of them fails."
       (dolist (path '("/string" "/function"))
         (process-send-string conn (format "HEAD %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path))
         (let ((received (raw-received conn)))
-          (should (string-prefix-p "HTTP/1.1 404 " received))
+          (should (string-prefix-p "HTTP/1.1 200 " received))
           (should (string-suffix-p "\r\n\r\n" received)))
         (with-current-buffer (process-buffer conn) (erase-buffer)))
       ;; The connection is still in sync
