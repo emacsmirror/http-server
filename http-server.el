@@ -885,7 +885,7 @@ After a successful parse, the next one will start at (point-min) again."
                           (string-to-number content-length)))
                    ;; Transfer-Encoding
                    (transfer-encoding
-                    (unless (equal transfer-encoding "chunked")
+                    (unless (string-equal-ignore-case transfer-encoding "chunked")
                       (throw 'result '(Not-Implemented . "Unsupported Transfer-Encoding")))
                     (setf (http-server--parse-state-next-chunk state) (point)
                           headers (assoc-delete-all "Transfer-Encoding" headers
