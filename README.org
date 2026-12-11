@@ -15,9 +15,9 @@ Conceptually, http-server is similar to Rust's [[https://hyper.rs/][hyper]] or N
 - deals with errors during parsing, handling and sending responses,
 - has no global state
 - and offers introspection through logging at configurable log levels.
-However, http-server is also defined by what it does not do. It does not decode the request body. Instead, it gives you the unibyte string as it arrived in the request. Similarly, it does not decode a query string into a key-value map. Both of these require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
+However, http-server is also defined by what it does not do. It does not decode the request body. Instead, it gives you the unibyte string as it arrived in the request. Similarly, it passes on the path and query as raw, percent-encoded strings. Decoding any of these by default would require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
 
-The entry point of this package is ~(http-server-start :on-request REQUEST-HANDLER ...)~, which starts a server socket and begins handing over requests to your request handler immediately. Both *synchronous and asynchronous request handlers* are supported. Beyond this, there is only ~(http-server-stop SERVER)~ to shut down a server and a few utilities to inspect the server. For more details, check out the examples below and read the [[docs/http-server.org][manual online]] or in Emacs with ~M-x info-display-manual RET http-server RET~.
+The entry point of this package is ~(http-server-start :on-request REQUEST-HANDLER ...)~, which starts a server socket and begins handing over requests to your request handler immediately. Both *synchronous and asynchronous request handlers* are supported. Beyond this, there is only ~(http-server-stop SERVER)~ to shut down a server and a few utilities to inspect the server and decode the path and query of a request. For more details, check out the examples below and read the [[docs/http-server.org][manual online]] or in Emacs with ~M-x info-display-manual RET http-server RET~.
 
 * Examples
 
@@ -37,11 +37,16 @@ Serve the current directory and its files over HTTP.
          :on-request
          (lambda (request)
            (let* ((path (plist-get request :path))
-                  (base (expand-file-name "." default-directory))
-                  (file (expand-file-name (substring path 1) base)))
+                  (base (expand-file-name default-directory))
+                  ;; Signals `http-server-bad-request' on invalid UTF-8,
+                  ;; which the server answers with 400
+                  (segments (http-server-decode-path path))
+                  ;; Keep base as the first component, so that no
+                  ;; segment can make the file name absolute or remote
+                  (file (expand-file-name (apply #'file-name-concat base segments))))
              (cond
               ;; Prevent path traversal
-              ((not (string-prefix-p base file))
+              ((not (file-in-directory-p file base))
                (list :status 'Forbidden
                      :headers '((Content-Type . "text/plain"))
                      :body (encode-coding-string "Forbidden" 'utf-8)))
@@ -54,7 +59,7 @@ Serve the current directory and its files over HTTP.
                               (lambda (entry)
                                 (let ((href (concat path
                                                     (unless (string-suffix-p "/" path) "/")
-                                                    entry
+                                                    (url-hexify-string entry)
                                                     (if (file-directory-p
                                                          (expand-file-name entry file))
                                                         "/" ""))))
@@ -111,15 +116,11 @@ A form that sends post requests to execute commands and display their outputs.
   </body></html>"
                            'utf-8)))
              ('POST
-              (cl-flet ((decode (s) (decode-coding-string (url-unhex-string (string-replace "+" " " s)) 'utf-8)))
-                (let* ((params (mapcar (lambda (f) (let ((p (string-search "=" f)))
-                                                     (cons (decode (substring f 0 p))
-                                                           (decode (substring f (1+ p))))))
-                                       (split-string (plist-get request :body) "&" t)))
-                       (cmd (cdr (assoc "cmd" params)))
-                       (output (condition-case err
-                                 (shell-command-to-string cmd)
-                               (error (error-message-string err)))))
+              (let* ((params (http-server-decode-query (plist-get request :body)))
+                     (cmd (cdr (assoc "cmd" params)))
+                     (output (condition-case err
+                               (shell-command-to-string cmd)
+                             (error (error-message-string err)))))
                 (list :status 'OK
                       :headers '((Content-Type . "text/html; charset=utf-8"))
                       :body (encode-coding-string
@@ -135,7 +136,7 @@ A form that sends post requests to execute commands and display their outputs.
                                      (xml-escape-string cmd t)
                                      (xml-escape-string
                                       (replace-regexp-in-string "[^\t\n\r\x20-\xff]" "?" output) t))
-                             'utf-8)))))))))
+                             'utf-8))))))))
   (switch-to-buffer (http-server-log-buffer my-server))
   (browse-url (http-server-url my-server))
 #+end_src
@@ -292,9 +293,8 @@ Respond to GET requests with the client's IP address and the current time if the
            (when (eq (plist-get request :method) 'GET)
              (let* ((conn (plist-get request :connection))
                     (addr (format "%s" (process-contact conn :host)))
-                    (query (or (plist-get request :query) ""))
-                    (params (url-parse-query-string query))
-                    (show-time (equal (cdr (assoc "time" params)) '("yes")))
+                    (params (http-server-decode-query (plist-get request :query)))
+                    (show-time (equal (cdr (assoc "time" params)) "yes"))
                     (body (if show-time
                               (format "%s\n%s" addr (format-time-string "%Y-%m-%d %H:%M:%S %Z"))
                             addr)))

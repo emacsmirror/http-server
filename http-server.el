@@ -40,6 +40,7 @@
 
 (define-error 'http-server-error "http-server")
 (define-error 'http-server-client-disconnected "Client disconnected" 'http-server-error)
+(define-error 'http-server-bad-request "Bad request" 'http-server-error)
 
 ;;; HTTP constants
 
@@ -255,12 +256,14 @@ In both cases, REQUEST is a plist (:method METHOD :path PATH :query
 QUERY :headers HEADERS :body BODY :connection CONNECTION :id ID).
 METHOD is the request method as a symbol such as \\='GET or \\='POST.
 PATH and QUERY are the path and query components of the request target
-as decoded multibyte strings.  HEADERS is an alist of (NAME . VALUE)
-header fields where NAME is a symbol such as \\='Content-Type and VALUE
-is a string.  BODY is a unibyte string without any decoding applied.
-CONNECTION is the network connection to the client, see info node
-`(elisp)Network'.  ID is the number of the request on CONNECTION,
-counting from 1, so that together they identify the request.
+as raw, percent-encoded strings.  QUERY is nil if the target has no
+query.  HEADERS is an alist of (NAME . VALUE) header fields where NAME
+is a symbol such as \\='Content-Type and VALUE is a string.  BODY is a
+unibyte string without any decoding applied.  CONNECTION is the network
+connection to the client, see info node `(elisp)Network'.  ID
+distinguishes multiple request on the same persistent CONNECTION.  Use
+`http-server-decode-path' and `http-server-decode-query' to decode PATH
+and QUERY into path segments and query parameters, respectively.
 
 Similarly in both cases, RESPONSE is a plist (:status STATUS :headers
 HEADERS :body BODY) where all entries are optional.  STATUS is the
@@ -275,6 +278,11 @@ body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK
 CHUNK :keep-open KEEP-OPEN) where CHUNK is a unibyte string to send and
 KEEP-OPEN, if t, will keep the response open for more chunks.
 Otherwise, the response will be finalized.
+
+If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
+responds with 400 Bad Request for `http-server-bad-request' and 500
+Internal Server Error for everything else.  Signals from asynchronous
+callbacks must be handled by the asynchronous request handler.
 
 After a response, the connection stays open for further requests
 unless the request or response has a Connection: close header, the
@@ -537,25 +545,32 @@ Return the ID of the new request."
 (defun http-server--abort-response (proc err)
   "Abort the response on PROC because of error ERR.
 
-If the client is awaiting a response, send an error response.  If they
-are not awaiting a response, or the error occurred while sending a
-response, close the connection to avoid leaving the connection in an
-invalid state."
+If the client is awaiting a response, send an appropriate error response
+for ERR.  If they are not awaiting a response, or the error occurred
+while sending a response, close the connection to avoid leaving the
+connection in an invalid state."
   ;; The error handlers in `http-server--process-request' and
   ;; `http-server--send-response' are nested, so both see the same
   ;; error
   (unless (eq err (process-get proc :aborted-error))
     (process-put proc :aborted-error err)
-    (http-server--log proc
-      (error (format "Error during request handling:\n%s"
-                     (http-server--prefix-lines
-                      "| "
-                      (http-server--log-fill (error-message-string err))))))
-    (if (eq (process-get proc :state) 'awaiting-response)
-        (condition-case nil
-            (http-server--write-response proc '(:status Internal-Server-Error))
-          (error (http-server--close-connection proc)))
-      (http-server--close-connection proc))))
+    (let ((bad-request (memq 'http-server-bad-request (get (car err) 'error-conditions))))
+      ;; Log the client's mistakes at debug level, so that clients
+      ;; cannot flood the log with errors
+      (if bad-request
+          (http-server--log proc
+            (debug (format "Bad request: %s" (error-message-string err))))
+        (http-server--log proc
+          (error (format "Error during request handling:\n%s"
+                         (http-server--prefix-lines
+                          "| "
+                          (http-server--log-fill (error-message-string err)))))))
+      (if (eq (process-get proc :state) 'awaiting-response)
+          (let ((status (if bad-request 'Bad-Request 'Internal-Server-Error)))
+            (condition-case nil
+                (http-server--write-response proc `(:status ,status))
+              (error (http-server--close-connection proc))))
+        (http-server--close-connection proc)))))
 
 (defun http-server--request-filter (proc chunk)
   "Handle client connection PROC receiving CHUNK."
@@ -842,8 +857,8 @@ Add the connection PROC to the request as an escape hatch."
   (catch 'result
     (let* ((method (or (gethash (plist-get request :method) (process-get proc :known-methods))
                        (throw 'result '(Bad-Request . "Unknown method"))))
-           (decoded-target (or (http-server--decode-origin-form-target (plist-get request :target))
-                               (throw 'result '(Bad-Request . "Request target not in origin-form"))))
+           (target (or (http-server--split-origin-form-target (plist-get request :target))
+                       (throw 'result '(Bad-Request . "Request target not in origin-form"))))
            (known-headers (process-get proc :known-headers))
            (unknown-headers (process-get proc :unknown-headers))
            (headers
@@ -854,31 +869,23 @@ Add the connection PROC to the request as an escape hatch."
                   (when-let* ((symbol (funcall unknown-headers (car header))))
                     (push (cons symbol (cdr header)) headers)))))))
       `( :method ,method
-         :path ,(car decoded-target)
-         :query ,(cdr decoded-target)
+         :path ,(car target)
+         :query ,(cdr target)
          :headers ,headers
          :body ,(plist-get request :body)
          :connection ,proc))))
 
-(defun http-server--decode-origin-form-target (target)
-  "Decode an HTTP request TARGET in origin-form.
+(defun http-server--split-origin-form-target (target)
+  "Split an HTTP request TARGET in origin-form into path and query.
 
 This is the usual \"/path?query\" form for any non-proxy HTTP server as
 described in Section 3.2.1 of RFC 9112.
 
-Return (PATH . QUERY) or nil if parsing fails. PATH is a string and
-QUERY is an optional string. Both PATH and QUERY are decoded from UTF-8
-%-encoding to multibyte strings."
-  ;; If I understand this spec [1] and the URI RFC [2] correctly, we should assume that
-  ;; the request target is UTF-8 encoded.
-  ;;
-  ;; [1] https://url.spec.whatwg.org
-  ;; [2] https://www.rfc-editor.org/rfc/rfc3986.html
+Return (PATH . QUERY) or nil if TARGET is not in origin-form.  PATH and
+QUERY are the raw, percent-encoded components.  QUERY is nil if TARGET
+has no \"?\"."
   (when (string-match http-server--origin-form-regexp target)
-    (let ((path-match (match-string 1 target))
-          (query-match (match-string 2 target)))
-      (cons (decode-coding-string (url-unhex-string path-match) 'utf-8 t)
-            (decode-coding-string (url-unhex-string query-match) 'utf-8 t)))))
+    (cons (match-string 1 target) (match-string 2 target))))
 
 ;;; HTTP responses
 
@@ -1094,6 +1101,56 @@ Sending an empty string finalizes the response."
         (http-server--finalize-response proc)))))
 
 ;;; Utilities
+
+(defun http-server--decode-utf-8 (bytes)
+  "Decode the unibyte string BYTES from UTF-8, or return nil if it is invalid."
+  ;; `utf-8-unix' keeps CR and CRLF line breaks unchanged.  Invalid
+  ;; bytes are decoded into values greater than #x10FFFF, the largest
+  ;; Unicode point.
+  (let ((decoded (decode-coding-string bytes 'utf-8-unix)))
+    ;; Check if any bytes were decoded to something other than valid
+    ;; Unicode characters
+    (unless (string-match-p (rx (any (#x110000 . #x3fffff))) decoded)
+      decoded)))
+
+(defun http-server--percent-decode (string)
+  "Decode the percent-encoded UTF-8 STRING.
+
+Signal `http-server-bad-request' if the encoded bytes are not valid
+UTF-8."
+  (or (http-server--decode-utf-8 (url-unhex-string string t))
+      (signal 'http-server-bad-request
+              (list (format "Invalid UTF-8 in percent-encoded %S" string)))))
+
+(defun http-server-decode-path (path)
+  "Decode the raw request PATH into a list of segments.
+
+Split PATH at each \"/\" and decode each segment from percent-encoded
+UTF-8, so that an encoded \"%2F\" stays part of its segment.  For
+example, \"/files/a%2Fb/\" decodes to (\"files\" \"a/b\" \"\") and \"/\"
+to (\"\").
+
+Signal `http-server-bad-request' if a segment is not valid UTF-8."
+  (mapcar #'http-server--percent-decode (cdr (split-string path "/"))))
+
+(defun http-server-decode-query (query)
+  "Decode the raw request QUERY into an alist of (NAME . VALUE).
+
+Decode QUERY as application/x-www-form-urlencoded: split it at \"&\",
+split each segment at the first \"=\", and decode both parts from
+percent-encoded UTF-8 after replacing \"+\" with a space.  A parameter
+without \"=\" has the value \"\".  The alist has the parameters in the
+same order as in QUERY and repeated parameters produce multiple entries.
+QUERY may be nil.
+
+Signal `http-server-bad-request' if a name or value is not valid UTF-8."
+  ;; WHATWG URL Standard §5.1
+  (cl-flet ((decode (part) (http-server--percent-decode (string-replace "+" " " part))))
+    (mapcar (lambda (field)
+              (let ((sep (string-search "=" field)))
+                (cons (decode (substring field 0 sep))
+                      (if sep (decode (substring field (1+ sep))) ""))))
+            (split-string (or query "") "&" t))))
 
 (cl-defun http-server-url (server &optional (path "/") &key (protocol "http"))
   "Generate a URL for PATH on SERVER using PROTOCOL."

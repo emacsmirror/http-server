@@ -3,15 +3,23 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]].
 * Unreleased
+** Changed
+*** Raw request paths and queries
+~:path~ and ~:query~ in the request plist are now raw, percent-encoded strings instead of decoded, because decoding made encoded delimiters such as =%2F= and =%26= indistinguishable from real ones. ~:query~ is ~nil~ instead of ~""~ if the request target has no query. Use ~http-server-decode-path~ and ~http-server-decode-query~ to decode them.
+** Added
+*** Decoding helpers for paths and queries
+~http-server-decode-path~ decodes a path into a list of segments and ~http-server-decode-query~ decodes a query into an alist of query parameters. Both signal the new error ~http-server-bad-request~ for invalid UTF-8.
+*** 400 Bad Request for ~http-server-bad-request~
+If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronously, the server responds with =400 Bad Request= instead of =500 Internal Server Error=.
 ** Fixed
-*** No Content-Length in 1xx, 204 and 304 responses
-Responses with these status codes and no body, such as =101 Switching Protocols= for WebSocket upgrades, no longer carry a =Content-Length: 0= header. A non-nil body for these status codes is now an error and sends =500 Internal Server Error= to the client.
-*** WebSocket close after protocol errors
-When http-server-ws fails a connection because of a protocol error, ~:on-close~ is now called only once with the actual close code, for example 1002, instead of a second time with 1006.
 *** UTF-8 in WebSocket text messages
 Text messages and close reasons with invalid UTF-8 now fail the connection with close code 1007, as RFC 6455 §8.1 requires instead of getting passed to ~:on-message~ as raw bytes. CR and CRLF line breaks in text messages are no longer converted to LF.
+*** No Content-Length in 1xx, 204 and 304 responses
+Responses with these status codes and no body, such as =101 Switching Protocols= for WebSocket upgrades, no longer carry a =Content-Length: 0= header. A non-nil body for these status codes is now an error and sends =500 Internal Server Error= to the client.
 *** Various corner cases when closing WebSockets
 If the client disconnects instead of answering ~http-server-ws-close~, ~:on-close~ is now called with 1006 instead of not at all. A close frame without a code is echoed without a code instead of with the reserved code 1005, and close frames with reserved or unassigned codes fail the connection with 1002. A reason longer than 123 bytes in ~http-server-ws-close~ no longer leaves the connection half-closed.
+*** WebSocket close after protocol errors
+When http-server-ws fails a connection because of a protocol error, ~:on-close~ is now called only once with the actual close code, for example 1002, instead of a second time with 1006.
 *** Errors of ~http-server-ws-send~ and ~http-server-ws-ping~ after ~http-server-ws-close~
 ~http-server-ws-send~ and ~http-server-ws-ping~ now signal ~http-server-ws-error~ when called after ~http-server-ws-close~.
 * 0.2.0 - 2026-11-25

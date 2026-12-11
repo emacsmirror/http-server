@@ -678,21 +678,6 @@ This simulates two frames arriving in quick succession."
 
 ;;; UTF-8
 
-(ert-deftest http-server-ws-decode-utf-8 ()
-  "Invalid UTF-8 is rejected and valid UTF-8 decoded without converting line breaks."
-  (should (equal (http-server-ws--decode-utf-8 (unibyte-string #xc3 #xa4)) "ä"))
-  (should (equal (http-server-ws--decode-utf-8 (unibyte-string #xf4 #x8f #xbf #xbf))
-                 (string #x10ffff)))
-  (should (equal (http-server-ws--decode-utf-8 "a\r\nb\rc") "a\r\nb\rc"))
-  (should (equal (http-server-ws--decode-utf-8 (unibyte-string #xef #xbb #xbf ?a))
-                 (string #xfeff ?a)))
-  (dolist (invalid (list (unibyte-string #xff)                  ; invalid byte
-                         (unibyte-string #xc3)                  ; truncated sequence
-                         (unibyte-string #xc0 #x80)             ; overlong encoding
-                         (unibyte-string #xed #xa0 #x80)        ; surrogate U+D800
-                         (unibyte-string #xf4 #x90 #x80 #x80))) ; beyond U+10FFFF
-    (should-not (http-server-ws--decode-utf-8 invalid))))
-
 (ert-deftest http-server-ws-fails-on-invalid-utf-8 ()
   "Invalid UTF-8 in text messages and close reasons fails the connection with 1007."
   (with-recording-ws-server server events

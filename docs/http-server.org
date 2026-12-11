@@ -28,7 +28,7 @@ Conceptually, http-server is similar to Rust's [[https://hyper.rs/][hyper]] or N
 - deals with errors during parsing, handling and sending responses,
 - has no global state
 - and offers introspection through logging at configurable log levels.
-However, http-server is also defined by what it does not do. It does not decode the request body. Instead, it gives you the unibyte string as it arrived in the request. Similarly, it does not decode a query string into a key-value map. Both of these require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
+However, http-server is also defined by what it does not do. It does not decode the request body. Instead, it gives you the unibyte string as it arrived in the request. Similarly, it passes on the path and query as raw, percent-encoded strings. Decoding any of these by default would require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
 
 * Starting and Stopping a Server
 #+cindex: starting a server
@@ -104,6 +104,19 @@ If the handler accepts exactly /two arguments/, it is called asynchronously. The
   (lambda (request send-response) ...)   ; must call (funcall send-response RESPONSE) exactly once
 #+end_src
 
+** Errors in Request Handlers
+#+cindex: http-server-bad-request
+
+If ON-REQUEST or ON-UPGRADE signals an error synchronously, http-server responds with =400 Bad Request= for ~http-server-bad-request~ and =500 Internal Server Error= for everything else. ~http-server-decode-path~ and ~http-server-decode-query~ signal ~http-server-bad-request~ for invalid UTF-8, and you can signal it yourself, for example for a malformed body:
+
+#+begin_src emacs-lisp
+  (signal 'http-server-bad-request '("Body is not valid JSON"))
+#+end_src
+
+The error message is logged at ~debug~ level, but not sent to the client.
+
+Signals from asynchronous callbacks, such as timers or process filters, must be handled by the asynchronous request handler.
+
 * Requests
 #+cindex: request plist
 
@@ -121,9 +134,17 @@ For each incoming HTTP request, http-server calls your request handler with the 
 
 ~:method~ is a symbol such as ~GET~, ~POST~, ~PUT~, ~DELETE~, ~HEAD~ or ~PATCH~. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET, HEAD, POST, PUT, DELETE and PATCH requests. CONNECT, OPTIONS and TRACE are rejected automatically with =501 Not Implemented=.
 
-~:path~ is the path component of the request target as a decoded multibyte string. For example, a request to =/hello%20world?foo=bar= produces a ~:path~ of ~"/hello world"~.
+~:path~ is the path component of the request target as a raw, percent-encoded string. For example, a request to =/hello%20world?foo=bar= produces a ~:path~ of ~"/hello%20world"~. Matching it against literal paths such as ~(pcase path ("/ws" ...))~ works for simple paths that clients send unencoded, which are those made of letters, digits and =-._~/=. To be correct and robust in all cases, e.g. path segments containing percent-encoded slashes (=%2F=), match the segments from ~http-server-decode-path~ instead, here ~("hello world")~.
 
-~:query~ is the query component as a decoded multibyte string. In the example above, ~:query~ would be ~"foo=bar"~. http-server does /not/ parse the query string into a key-value map, because the =key=value= convention is not part of any HTTP specification. You can use ~url-parse-query-string~ from the built-in ~url-util~ library for this. Both path and query are decoded from UTF-8 percent-encoding.
+~:query~ is the query component as a raw, percent-encoded string, ~"foo=bar"~ in the example above, or ~nil~ if the request target has no query. http-server does /not/ parse the query into parameters by default, because the =key=value= convention is not part of any HTTP specification. ~http-server-decode-query~ decodes it into an alist of query parameters, here ~(("foo" . "bar"))~, while also taking care of percent- and UTF-8-encoding.
+
+- Function: http-server-decode-path path ::
+
+  Decode the raw request PATH into a list of segments. Split PATH at each =/= and decode each segment from percent-encoded UTF-8. For example, ~"/files/a%2Fb/"~ decodes to ~("files" "a/b" "")~ and ~"/"~ to ~("")~. Signals ~http-server-bad-request~ if a segment is not valid UTF-8, see [[*Errors in Request Handlers]].
+
+- Function: http-server-decode-query query ::
+
+  Decode the raw request QUERY into an alist of ~(NAME . VALUE)~. Decode QUERY as =application/x-www-form-urlencoded=: split it at =&=, split each segment at the first ===, and decode both parts from percent-encoded UTF-8 after replacing =+= with a space. A parameter without === has the value ~""~. The alist has the parameters in the same order as in QUERY and repeated parameters produce multiple entries. For example, ~"a=1%262&b=x+y&b"~ decodes to ~(("a" . "1&2") ("b" . "x y") ("b" . ""))~. QUERY may be ~nil~. Signals ~http-server-bad-request~ if a name or value is not valid UTF-8, see [[*Errors in Request Handlers]].
 
 ~:headers~ is an alist of header fields where each element is ~(NAME . VALUE)~. NAME is a symbol with the canonical capitalization, such as ~Content-Type~, ~Accept~ or ~Host~. VALUE is a string. By default, only header field names listed in ~http-server-headers~ (or passed as ~:extra-headers~ to ~http-server-start~) are included; unknown headers are silently dropped. See ~:unknown-headers~ in ~http-server-start~ for other strategies.
 
@@ -137,7 +158,7 @@ http-server supports both fixed-length (Content-Length) and chunked (Transfer-En
 
 ~:connection~ is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @@texinfo:@ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual}@@ for details on network processes.
 
-~:id~ is the number of the request on its connection, counting from 1. A persistent connection carries several requests one after another, so ~:connection~ and ~:id~ together identify the request.
+~:id~ distinguishes multiple requests on the same persistent ~:connection~.
 
 * Responses
 #+cindex: response plist
@@ -353,11 +374,16 @@ Serve the current directory and its files over HTTP.
          :on-request
          (lambda (request)
            (let* ((path (plist-get request :path))
-                  (base (expand-file-name "." default-directory))
-                  (file (expand-file-name (substring path 1) base)))
+                  (base (expand-file-name default-directory))
+                  ;; Signals `http-server-bad-request' on invalid UTF-8,
+                  ;; which the server answers with 400
+                  (segments (http-server-decode-path path))
+                  ;; Keep base as the first component, so that no
+                  ;; segment can make the file name absolute or remote
+                  (file (expand-file-name (apply #'file-name-concat base segments))))
              (cond
               ;; Prevent path traversal
-              ((not (string-prefix-p base file))
+              ((not (file-in-directory-p file base))
                (list :status 'Forbidden
                      :headers '((Content-Type . "text/plain"))
                      :body (encode-coding-string "Forbidden" 'utf-8)))
@@ -370,7 +396,7 @@ Serve the current directory and its files over HTTP.
                               (lambda (entry)
                                 (let ((href (concat path
                                                     (unless (string-suffix-p "/" path) "/")
-                                                    entry
+                                                    (url-hexify-string entry)
                                                     (if (file-directory-p
                                                          (expand-file-name entry file))
                                                         "/" ""))))
@@ -429,15 +455,11 @@ A form that sends post requests to execute commands and display their outputs.
   </body></html>"
                            'utf-8)))
              ('POST
-              (cl-flet ((decode (s) (decode-coding-string (url-unhex-string (string-replace "+" " " s)) 'utf-8)))
-                (let* ((params (mapcar (lambda (f) (let ((p (string-search "=" f)))
-                                                     (cons (decode (substring f 0 p))
-                                                           (decode (substring f (1+ p))))))
-                                       (split-string (plist-get request :body) "&" t)))
-                       (cmd (cdr (assoc "cmd" params)))
-                       (output (condition-case err
-                                   (shell-command-to-string cmd)
-                                 (error (error-message-string err)))))
+              (let* ((params (http-server-decode-query (plist-get request :body)))
+                     (cmd (cdr (assoc "cmd" params)))
+                     (output (condition-case err
+                                 (shell-command-to-string cmd)
+                               (error (error-message-string err)))))
                   (list :status 'OK
                         :headers '((Content-Type . "text/html; charset=utf-8"))
                         :body (encode-coding-string
@@ -453,7 +475,7 @@ A form that sends post requests to execute commands and display their outputs.
                                        (xml-escape-string cmd t)
                                        (xml-escape-string
                                         (replace-regexp-in-string "[^\t\n\r\x20-\xff]" "?" output) t))
-                               'utf-8)))))))))
+                               'utf-8))))))))
   (browse-url (http-server-url my-server))
 #+end_src
 
@@ -621,9 +643,8 @@ Respond to GET requests with the client's IP address and the current time if the
            (when (eq (plist-get request :method) 'GET)
              (let* ((conn (plist-get request :connection))
                     (addr (format "%s" (process-contact conn :host)))
-                    (query (or (plist-get request :query) ""))
-                    (params (url-parse-query-string query))
-                    (show-time (equal (cdr (assoc "time" params)) '("yes")))
+                    (params (http-server-decode-query (plist-get request :query)))
+                    (show-time (equal (cdr (assoc "time" params)) "yes"))
                     (body (if show-time
                               (format "%s\n%s" addr (format-time-string "%Y-%m-%d %H:%M:%S %Z"))
                             addr)))

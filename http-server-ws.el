@@ -402,17 +402,6 @@ Server frames are NOT masked per RFC 6455 §5.1."
              (#x9 (http-server-ws--handle-ping proc frame))
              (#xA (http-server-ws--handle-pong proc frame)))))))))
 
-(defun http-server-ws--decode-utf-8 (bytes)
-  "Decode the unibyte string BYTES from UTF-8, or return nil if it is invalid."
-  ;; `utf-8-unix' keeps CR and CRLF line breaks unchanged.  Invalid
-  ;; bytes are decoded into values greater than #x10FFFF, the largest
-  ;; Unicode point.
-  (let ((decoded (decode-coding-string bytes 'utf-8-unix)))
-    ;; Check if any bytes were decoded to something other than valid
-    ;; Unicode characters
-    (unless (string-match-p (rx (any (#x110000 . #x3fffff))) decoded)
-      decoded)))
-
 (defun http-server-ws--handle-data-frame (proc frame)
   "Handle a data or continuation FRAME on PROC."
   (catch 'done
@@ -446,7 +435,7 @@ Server frames are NOT masked per RFC 6455 §5.1."
                  (on-message (plist-get ws :on-message))
                  (decoded
                   (if (eq fragment-type 'text)
-                      (if-let* ((valid-utf-8 (http-server-ws--decode-utf-8 complete-payload)))
+                      (if-let* ((valid-utf-8 (http-server--decode-utf-8 complete-payload)))
                           valid-utf-8
                         ;; RFC 6455 §8.1
                         (http-server-ws--fail proc 1007 "Invalid UTF-8")
@@ -476,7 +465,7 @@ and fail the connection otherwise."
        (http-server-ws--fail proc 1002 "Malformed close frame"))
       (_
        (let ((code (logior (ash (aref payload 0) 8) (aref payload 1)))
-             (reason (http-server-ws--decode-utf-8 (substring payload 2))))
+             (reason (http-server--decode-utf-8 (substring payload 2))))
          (cond
           ;; RFC 6455 §7.4.1 and §7.4.2, and the IANA WebSocket Close Code
           ;; Number Registry, which adds 1012-1014: 1004 is reserved, 1005,

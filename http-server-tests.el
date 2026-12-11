@@ -470,17 +470,62 @@ xyz\r
 ")
     (should (equal (car (http-server--parse-http-request)) 'Bad-Request))))
 
+;;; UTF-8
+
+(ert-deftest http-server-decode-utf-8 ()
+  "Invalid UTF-8 is rejected and valid UTF-8 decoded without converting line breaks."
+  (should (equal (http-server--decode-utf-8 (unibyte-string #xc3 #xa4)) "ä"))
+  (should (equal (http-server--decode-utf-8 (unibyte-string #xf4 #x8f #xbf #xbf))
+                 (string #x10ffff)))
+  (should (equal (http-server--decode-utf-8 "a\r\nb\rc") "a\r\nb\rc"))
+  (should (equal (http-server--decode-utf-8 (unibyte-string #xef #xbb #xbf ?a))
+                 (string #xfeff ?a)))
+  (dolist (invalid (list (unibyte-string #xff)                  ; invalid byte
+                         (unibyte-string #xc3)                  ; truncated sequence
+                         (unibyte-string #xc0 #x80)             ; overlong encoding
+                         (unibyte-string #xed #xa0 #x80)        ; surrogate U+D800
+                         (unibyte-string #xf4 #x90 #x80 #x80))) ; beyond U+10FFFF
+    (should-not (http-server--decode-utf-8 invalid))))
+
 ;;; Parsing request targets
 
-(ert-deftest http-server-decode-hex-target ()
-  "Decode %xx encoded UTF-8 characters in the URI."
-  (let* ((path "/€")
-         (query "pet=🐜&weather=⛅")
-         (target (concat (url-hexify-string path url-path-allowed-chars)
-                         "?"
-                         (url-hexify-string query url-path-allowed-chars))))
-    (should (equal (http-server--decode-origin-form-target target)
-                   (cons path query)))))
+(ert-deftest http-server-split-target-keeps-encoding ()
+  "Keep path and query percent-encoded."
+  (should (equal (http-server--split-origin-form-target "/a%2Fb/%E2%82%AC?a=1%262&b=%2541")
+                 '("/a%2Fb/%E2%82%AC" . "a=1%262&b=%2541"))))
+
+(ert-deftest http-server-split-target-without-query ()
+  "Distinguish a missing query from an empty one."
+  (should (equal (http-server--split-origin-form-target "/a") '("/a" . nil)))
+  (should (equal (http-server--split-origin-form-target "/a?") '("/a" . ""))))
+
+(ert-deftest http-server-split-target-rejects-non-origin-form ()
+  "Reject targets that are not in origin-form."
+  (should-not (http-server--split-origin-form-target "http://example.com/"))
+  (should-not (http-server--split-origin-form-target "*"))
+  (should-not (http-server--split-origin-form-target "/a b")))
+
+(ert-deftest http-server-decode-path-segments ()
+  "Decode path segments without splitting at encoded slashes."
+  (should (equal (http-server-decode-path "/") '("")))
+  (should (equal (http-server-decode-path "/files/a%2Fb/") '("files" "a/b" "")))
+  (should (equal (http-server-decode-path "/%E2%82%AC/a+b/%0A") '("€" "a+b" "\n"))))
+
+(ert-deftest http-server-decode-path-rejects-invalid-utf-8 ()
+  "Signal an error for invalid UTF-8 in a path segment."
+  (should-error (http-server-decode-path "/%FF") :type 'http-server-bad-request))
+
+(ert-deftest http-server-decode-query-fields ()
+  "Decode a query as application/x-www-form-urlencoded."
+  (should (equal (http-server-decode-query nil) nil))
+  (should (equal (http-server-decode-query "") nil))
+  (should (equal (http-server-decode-query "a=1%262&b=x+y%2B&b&c=%2541&&d=e=f&pet=%F0%9F%90%9C&n=%0D%0A")
+                 '(("a" . "1&2") ("b" . "x y+") ("b" . "") ("c" . "%41")
+                   ("d" . "e=f") ("pet" . "🐜") ("n" . "\r\n")))))
+
+(ert-deftest http-server-decode-query-rejects-invalid-utf-8 ()
+  "Signal an error for invalid UTF-8 in a query field."
+  (should-error (http-server-decode-query "a=%C3") :type 'http-server-bad-request))
 
 ;;; On-the-network HTTP interactions
 
@@ -554,18 +599,30 @@ xyz\r
   (let (request)
     (with-server server (http-server-start :on-request (lambda (r) (setq request r) nil)
                                            :log-level 'trace)
-      (plz-server 'post server "/path?name=Emacs"
+      (plz-server 'post server "/pa%2Fth?name=Em%26cs"
                   :headers '(("Accept" . "text/elisp")
                              ;; Check for case-insensitive headers
                              ("coNTent-tyPE" . "text/plain"))
                   :body "The Body")
       (should (equal (plist-get request :method) 'POST))
-      (should (equal (plist-get request :path) "/path"))
-      (should (equal (plist-get request :query) "name=Emacs"))
+      (should (equal (plist-get request :path) "/pa%2Fth"))
+      (should (equal (plist-get request :query) "name=Em%26cs"))
       (should (equal (alist-get 'Accept (plist-get request :headers)) "text/elisp"))
       (should (equal (alist-get 'Content-Type (plist-get request :headers)) "text/plain"))
       (should (equal (plist-get request :body) "The Body"))
       (should (processp (plist-get request :connection))))))
+
+(ert-deftest http-server-responds-400-on-bad-request ()
+  "Answer `http-server-bad-request' from sync and async handlers with 400."
+  (dolist (on-request (list (lambda (request)
+                              (http-server-decode-path (plist-get request :path)))
+                            (lambda (request _send-response)
+                              (http-server-decode-path (plist-get request :path)))))
+    (with-server server (http-server-start :on-request on-request :log-level 'trace)
+      (with-request-errors-ignored
+        (with-raw-connection conn server
+          (should (string-prefix-p "HTTP/1.1 400"
+                                   (raw-response conn "GET /%FF HTTP/1.1\r\nHost: x\r\n\r\n"))))))))
 
 (ert-deftest http-server-accepts-extra-headers ()
   "Check that the server passes extra headers to the :on-request handler."

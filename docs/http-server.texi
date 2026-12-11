@@ -59,6 +59,7 @@ You should have received a copy of the GNU General Public License along with htt
 Starting and Stopping a Server
 
 * Request Handlers::
+* Errors in Request Handlers::
 
 WebSockets
 
@@ -95,7 +96,7 @@ has no global state
 @item
 and offers introspection through logging at configurable log levels.
 @end itemize
-However@comma{} http-server is also defined by what it does not do. It does not decode the request body. Instead@comma{} it gives you the unibyte string as it arrived in the request. Similarly@comma{} it does not decode a query string into a key-value map. Both of these require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
+However@comma{} http-server is also defined by what it does not do. It does not decode the request body. Instead@comma{} it gives you the unibyte string as it arrived in the request. Similarly@comma{} it passes on the path and query as raw@comma{} percent-encoded strings. Decoding any of these by default would require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
 
 @node Starting and Stopping a Server
 @chapter Starting and Stopping a Server
@@ -156,6 +157,7 @@ Stop SERVER@. This closes the network socket and all client connections@comma{} 
 
 @menu
 * Request Handlers::
+* Errors in Request Handlers::
 @end menu
 
 @node Request Handlers
@@ -179,6 +181,21 @@ If the handler accepts exactly @emph{two arguments}@comma{} it is called asynchr
 (lambda (request send-response) ...)   ; must call (funcall send-response RESPONSE) exactly once
 @end lisp
 
+@node Errors in Request Handlers
+@section Errors in Request Handlers
+
+@cindex http-server-bad-request
+
+If ON-REQUEST or ON-UPGRADE signals an error synchronously@comma{} http-server responds with @samp{400 Bad Request} for @code{http-server-bad-request} and @samp{500 Internal Server Error} for everything else. @code{http-server-decode-path} and @code{http-server-decode-query} signal @code{http-server-bad-request} for invalid UTF-8@comma{} and you can signal it yourself@comma{} for example for a malformed body:
+
+@lisp
+(signal 'http-server-bad-request '("Body is not valid JSON"))
+@end lisp
+
+The error message is logged at @code{debug} level@comma{} but not sent to the client.
+
+Signals from asynchronous callbacks@comma{} such as timers or process filters@comma{} must be handled by the asynchronous request handler.
+
 @node Requests
 @chapter Requests
 
@@ -198,9 +215,17 @@ For each incoming HTTP request@comma{} http-server calls your request handler wi
 
 @code{:method} is a symbol such as @code{GET}@comma{} @code{POST}@comma{} @code{PUT}@comma{} @code{DELETE}@comma{} @code{HEAD} or @code{PATCH}. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE and PATCH requests. CONNECT@comma{} OPTIONS and TRACE are rejected automatically with @samp{501 Not Implemented}.
 
-@code{:path} is the path component of the request target as a decoded multibyte string. For example@comma{} a request to @samp{/hello%20world?foo=bar} produces a @code{:path} of @code{"/hello world"}.
+@code{:path} is the path component of the request target as a raw@comma{} percent-encoded string. For example@comma{} a request to @samp{/hello%20world?foo=bar} produces a @code{:path} of @code{"/hello%20world"}. Matching it against literal paths such as @code{(pcase path ("/ws" ...))} works for simple paths that clients send unencoded@comma{} which are those made of letters@comma{} digits and @samp{-._~/}. To be correct and robust in all cases@comma{} e.g. path segments containing percent-encoded slashes (@samp{%2F})@comma{} match the segments from @code{http-server-decode-path} instead@comma{} here @code{("hello world")}.
 
-@code{:query} is the query component as a decoded multibyte string. In the example above@comma{} @code{:query} would be @code{"foo=bar"}. http-server does @emph{not} parse the query string into a key-value map@comma{} because the @samp{key=value} convention is not part of any HTTP specification. You can use @code{url-parse-query-string} from the built-in @code{url-util} library for this. Both path and query are decoded from UTF-8 percent-encoding.
+@code{:query} is the query component as a raw@comma{} percent-encoded string@comma{} @code{"foo=bar"} in the example above@comma{} or @code{nil} if the request target has no query. http-server does @emph{not} parse the query into parameters by default@comma{} because the @samp{key=value} convention is not part of any HTTP specification. @code{http-server-decode-query} decodes it into an alist of query parameters@comma{} here @code{(("foo" . "bar"))}@comma{} while also taking care of percent- and UTF-8-encoding.
+
+@defun http-server-decode-path path
+Decode the raw request PATH into a list of segments. Split PATH at each @samp{/} and decode each segment from percent-encoded UTF-8. For example@comma{} @code{"/files/a%2Fb/"} decodes to @code{("files" "a/b" "")} and @code{"/"} to @code{("")}. Signals @code{http-server-bad-request} if a segment is not valid UTF-8@comma{} see @ref{Errors in Request Handlers}.
+@end defun
+
+@defun http-server-decode-query query
+Decode the raw request QUERY into an alist of @code{(NAME . VALUE)}. Decode QUERY as @samp{application/x-www-form-urlencoded}: split it at @samp{&}@comma{} split each segment at the first @samp{=}@comma{} and decode both parts from percent-encoded UTF-8 after replacing @samp{+} with a space. A parameter without @samp{=} has the value @code{""}. The alist has the parameters in the same order as in QUERY and repeated parameters produce multiple entries. For example@comma{} @code{"a=1%262&b=x+y&b"} decodes to @code{(("a" . "1&2") ("b" . "x y") ("b" . ""))}. QUERY may be @code{nil}. Signals @code{http-server-bad-request} if a name or value is not valid UTF-8@comma{} see @ref{Errors in Request Handlers}.
+@end defun
 
 @code{:headers} is an alist of header fields where each element is @code{(NAME . VALUE)}. NAME is a symbol with the canonical capitalization@comma{} such as @code{Content-Type}@comma{} @code{Accept} or @code{Host}. VALUE is a string. By default@comma{} only header field names listed in @code{http-server-headers} (or passed as @code{:extra-headers} to @code{http-server-start}) are included; unknown headers are silently dropped. See @code{:unknown-headers} in @code{http-server-start} for other strategies.
 
@@ -214,7 +239,7 @@ http-server supports both fixed-length (Content-Length) and chunked (Transfer-En
 
 @code{:connection} is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual} for details on network processes.
 
-@code{:id} is the number of the request on its connection@comma{} counting from 1. A persistent connection carries several requests one after another@comma{} so @code{:connection} and @code{:id} together identify the request.
+@code{:id} distinguishes multiple requests on the same persistent @code{:connection}.
 
 @node Responses
 @chapter Responses
@@ -461,11 +486,16 @@ Serve the current directory and its files over HTTP@.
        :on-request
        (lambda (request)
          (let* ((path (plist-get request :path))
-                (base (expand-file-name "." default-directory))
-                (file (expand-file-name (substring path 1) base)))
+                (base (expand-file-name default-directory))
+                ;; Signals `http-server-bad-request' on invalid UTF-8@comma{}
+                ;; which the server answers with 400
+                (segments (http-server-decode-path path))
+                ;; Keep base as the first component@comma{} so that no
+                ;; segment can make the file name absolute or remote
+                (file (expand-file-name (apply #'file-name-concat base segments))))
            (cond
             ;; Prevent path traversal
-            ((not (string-prefix-p base file))
+            ((not (file-in-directory-p file base))
              (list :status 'Forbidden
                    :headers '((Content-Type . "text/plain"))
                    :body (encode-coding-string "Forbidden" 'utf-8)))
@@ -478,7 +508,7 @@ Serve the current directory and its files over HTTP@.
                             (lambda (entry)
                               (let ((href (concat path
                                                   (unless (string-suffix-p "/" path) "/")
-                                                  entry
+                                                  (url-hexify-string entry)
                                                   (if (file-directory-p
                                                        (expand-file-name entry file))
                                                       "/" ""))))
@@ -538,15 +568,11 @@ A form that sends post requests to execute commands and display their outputs.
 </body></html>"
                          'utf-8)))
            ('POST
-            (cl-flet ((decode (s) (decode-coding-string (url-unhex-string (string-replace "+" " " s)) 'utf-8)))
-              (let* ((params (mapcar (lambda (f) (let ((p (string-search "=" f)))
-                                                   (cons (decode (substring f 0 p))
-                                                         (decode (substring f (1+ p))))))
-                                     (split-string (plist-get request :body) "&" t)))
-                     (cmd (cdr (assoc "cmd" params)))
-                     (output (condition-case err
-                                 (shell-command-to-string cmd)
-                               (error (error-message-string err)))))
+            (let* ((params (http-server-decode-query (plist-get request :body)))
+                   (cmd (cdr (assoc "cmd" params)))
+                   (output (condition-case err
+                               (shell-command-to-string cmd)
+                             (error (error-message-string err)))))
                 (list :status 'OK
                       :headers '((Content-Type . "text/html; charset=utf-8"))
                       :body (encode-coding-string
@@ -562,7 +588,7 @@ A form that sends post requests to execute commands and display their outputs.
                                      (xml-escape-string cmd t)
                                      (xml-escape-string
                                       (replace-regexp-in-string "[^\t\n\r\x20-\xff]" "?" output) t))
-                             'utf-8)))))))))
+                             'utf-8))))))))
 (browse-url (http-server-url my-server))
 @end lisp
 
@@ -733,9 +759,8 @@ Respond to GET requests with the client's IP address and the current time if the
          (when (eq (plist-get request :method) 'GET)
            (let* ((conn (plist-get request :connection))
                   (addr (format "%s" (process-contact conn :host)))
-                  (query (or (plist-get request :query) ""))
-                  (params (url-parse-query-string query))
-                  (show-time (equal (cdr (assoc "time" params)) '("yes")))
+                  (params (http-server-decode-query (plist-get request :query)))
+                  (show-time (equal (cdr (assoc "time" params)) "yes"))
                   (body (if show-time
                             (format "%s\n%s" addr (format-time-string "%Y-%m-%d %H:%M:%S %Z"))
                           addr)))
