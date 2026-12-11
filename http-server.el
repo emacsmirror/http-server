@@ -283,13 +283,13 @@ headers were sent.
 
 Both SEND-RESPONSE and SEND-CHUNK signal
 `http-server-client-disconnected' if the client has closed or reset the
-connection.  Callers holding long-lived references to SEND-RESPONSE or
-SEND-CHUNK should always be prepared to handle this case.  To notice a
-disconnect without sending, use `http-server-on-abort'.  SEND-CHUNK
-signals `http-server-error' if the server has closed the connection or
-proceeded to the next request on a persistent connection, for example
-after a previous chunk without KEEP-OPEN finalized a response with a
-Connection: close header.
+connection.  Request handlers holding long-lived references to
+SEND-RESPONSE or SEND-CHUNK should always be prepared to handle this
+case.  To notice a disconnect without sending, use
+`http-server-on-abort'.  SEND-CHUNK signals `http-server-error' if the
+server has closed the connection or proceeded to the next request on a
+persistent connection, for example after a previous chunk without
+KEEP-OPEN finalized a response with a Connection: close header.
 
 Whenever a request contains an Upgrade header, ON-UPGRADE is called
 as (funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE) if present.
@@ -922,8 +922,9 @@ an HTTP status or a numerical HTTP status code, HEADERS is an ALIST
 of (NAME . VALUE) pairs with symbol NAME and string VALUE and BODY is an
 optional unibyte string.
 
-If UPGRADE is non-nil, leave the connection to the caller after the
-response, for example to switch protocols after 101 Switching Protocols.
+If UPGRADE is non-nil, leave the connection to the upgrade handler after
+the response, for example to switch protocols after 101 Switching
+Protocols.
 
 Signal an error if PROC is not awaiting a response to REQUEST-ID.  Any
 other error aborts the response, see `http-server--abort-response'."
@@ -1005,8 +1006,8 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
                                      (append header-lines '("\r\n")))))
         (http-server--process-send-string proc response-header)
         (if upgrade
-            ;; The connection belongs to the caller now, so the
-            ;; request cannot be aborted anymore
+            ;; The connection belongs to the upgrade handler now, so
+            ;; the request cannot be aborted anymore
             (progn
               (process-put proc :state 'upgraded)
               (process-put proc :on-abort nil))

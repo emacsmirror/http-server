@@ -4,7 +4,7 @@ http-server speaks HTTP for you. It is a building block for other packages that 
 
 It is designed to stand out in a several ways:
 1. http-server is a library to be used by other Elisp code that /handles network communication correctly and gracefully/. Many things can go wrong on the network and http-server also handles the unhappy paths for you such as unexpected bytes or dropped connections. On the happy path, it implements all relevant parts of HTTP such as chunked encoding (todo add more examples). Don't worry how something is encoded on the network, just handle requests.
-2. http-server /grants full power to the caller/. You can write asynchronous request handlers, stream responses, accept any type of request body, and react to dropped connections. If there is something you want to do and it does not conflict with the HTTP standard, http-server won't stand in your way.
+2. http-server /grants full power to the request handler/. You can write asynchronous request handlers, stream responses, accept any type of request body, and react to dropped connections. If there is something you want to do and it does not conflict with the HTTP standard, http-server won't stand in your way.
 3. http-server has /great logging/. Each server gets its own log buffer where you can inspect network traffic at five log levels down to individual request bodies.
 4. http-server has /no user-visible functions, buffers, customizations, or global state/. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
 

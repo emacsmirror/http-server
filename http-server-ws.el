@@ -597,8 +597,8 @@ client, so call :on-close with code 1006 (abnormal closure)."
   "Signal an error if ACTION is not possible on WebSocket connection CONN.
 
 Signal `http-server-ws-error' after `http-server-ws-close', because that
-is a bug in the caller, and `http-server-client-disconnected' if the
-client has disconnected or the connection failed."
+is a bug in the WebSocket handlers, and `http-server-client-disconnected'
+if the client has disconnected or the connection failed."
   (let ((ws (process-get conn :websocket)))
     (unless (eq (plist-get ws :state) 'open)
       (if (plist-get ws :close-requested)
