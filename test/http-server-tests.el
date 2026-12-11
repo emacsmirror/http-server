@@ -359,6 +359,26 @@ Content-Length: 10\r
 four")
     (should (equal (http-server--parse-http-request) 'incomplete))))
 
+(ert-deftest http-server-parse-request-arriving-byte-by-byte-in-linear-time ()
+  "Parsing must not start over for each received piece of a request."
+  (let* ((chunks (apply #'concat (make-list 700 "1\r\nx\r\n")))
+         (headers (apply #'concat (mapcar (lambda (i) (format "X-%d: value\r\n" i))
+                                          (number-sequence 1 150))))
+         (request (concat "POST / HTTP/1.1\r\n" headers
+                          "Transfer-Encoding: chunked\r\n\r\n" chunks "0\r\n\r\n"))
+         (start (float-time))
+         result)
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (dotimes (i (length request))
+        (goto-char (point-max))
+        (insert (aref request i))
+        (setq result (http-server--parse-http-request))
+        (unless (= (1+ i) (length request))
+          (should (eq result 'incomplete)))))
+    (should (equal (plist-get result :body) (make-string 700 ?x)))
+    (should (< (- (float-time) start) 0.5))))
+
 (ert-deftest http-server-parse-an-incomplete-request-line ()
   "Parse an incomplete request line."
   (with-temp-buffer

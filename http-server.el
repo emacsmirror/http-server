@@ -748,6 +748,28 @@ until the current one has been processed."
       ?\r?\n)
   "Regexp matching a Transfer-Encoding chunk.")
 
+(cl-defstruct (http-server--parse-state
+               (:constructor http-server--make-parse-state))
+  "Intermediate request parser state.
+
+The parser resumes from this state after each request chunk arrives to
+guarantee linear parsing time."
+  (scanned (point-min) :documentation
+           "Buffer position up to which the header section end was searched.")
+  (head nil :documentation
+        "The plist (:method :target :headers) once the headers are parsed.")
+  (body-start nil :documentation
+              "Buffer position of the first byte after the header section.")
+  (body-length nil :documentation
+               "Length of the body if announced by Content-Length.")
+  (next-chunk nil :documentation
+              "Buffer position of the next chunk size line of a chunked body.")
+  (chunks nil :documentation
+          "Data of the chunks received so far, last chunk first."))
+
+(defvar-local http-server--parse-state nil
+  "The `http-server--parse-state' of the request being received.")
+
 (defun http-server--parse-http-request ()
   "Parse the current buffer as an HTTP request.
 
@@ -762,107 +784,135 @@ METHOD is the request method as a string.  TARGET is the request target
 as a unibyte string.  HEADERS is an alist of (NAME . VALUE) headers,
 where both NAME and VALUE consist of visible ASCII characters.  BODY is
 an optional unibyte string, only present if the request has a message
-body."
-  (goto-char (point-min))
+body.
 
-  ;; Parse request line
-  (catch 'result
-    (let ((buffer-end (point-max))
-          method target headers)
-      ;; Parse request line
-      (when (not (looking-at http-server--request-line-regexp))
-        ;; We did not find a request line, so if we have already received the end of the
-        ;; header section, the request is invalid, otherwise incomplete
-        (throw 'result (if (search-forward "\r\n\r\n" nil t)
-                           '(Bad-Request . "Invalid request line")
-                         'incomplete)))
-      (setq method (match-string 1)
-            target (match-string 2))
-      (goto-char (match-end 0))
+Parsing starts at (point-min) and resumes where it left off after an
+\\='incomplete parse, when more content has been appended to the buffer.
+After a successful parse, the next one will start at (point-min) again."
+  (let* ((state (or http-server--parse-state
+                    (setq http-server--parse-state
+                          (http-server--make-parse-state))))
+         (result
+          (catch 'result
+            (unless (http-server--parse-state-head state)
+              ;; An incomplete and an invalid head are only
+              ;; distinguishable once the end of the header section
+              ;; has arrived
+              (goto-char (max (point-min)
+                              (- (http-server--parse-state-scanned state) 3)))
+              (unless (search-forward "\r\n\r\n" nil t)
+                (setf (http-server--parse-state-scanned state) (point-max))
+                (throw 'result 'incomplete))
+              (goto-char (point-min))
 
-      ;; Parse headers
-      (while (looking-at http-server--header-line-regexp)
-        (push `(,(match-string 1) . ,(or (match-string 2) "")) headers)
-        (goto-char (match-end 0)))
-      (when (not (looking-at "\r\n"))
-        ;; Whatever we are looking at is neither a valid header line nor the end of the
-        ;; header section
-        (throw 'result (if (search-forward "\r\n\r\n" nil t)
-                           '(Bad-Request . "Invalid header")
-                         'incomplete)))
-      (setq headers (nreverse headers))
+              (let (method target headers)
+                ;; Parse request line
+                (unless (looking-at http-server--request-line-regexp)
+                  (throw 'result '(Bad-Request . "Invalid request line")))
+                (setq method (match-string 1)
+                      target (match-string 2))
+                (goto-char (match-end 0))
 
-      ;; Parse request body
-      (goto-char (match-end 0))
-      (let* ((content-lengths (cl-loop for (name . value) in headers
-                                       when (string-equal-ignore-case name "Content-Length")
-                                       collect value))
-             (transfer-encodings (cl-loop for (name . value) in headers
-                                          when (string-equal-ignore-case name "Transfer-Encoding")
-                                          collect value))
-             (content-length (car content-lengths))
-             (transfer-encoding (car transfer-encodings)))
-        (cond
-         ;; Ambiguous content lengths and transfer encodings are invalid
-         ((cdr content-lengths)
-          '(Bad-Request . "Multiple Content-Length headers"))
-         ((cdr transfer-encodings)
-          (throw 'result '(Bad-Request . "Multiple Transfer-Encoding headers")))
-         ;; These are incompatible
-         ((and content-length transfer-encoding)
-          '(Bad-Request . "Content-Length and Transfer-Encoding are incompatible"))
-         ;; No body announced, so we are done
-         ((not (or content-length transfer-encoding))
-          `( :method ,method
-             :target ,target
-             :headers ,headers))
-         ;; Fixed-length body
-         (content-length
-          (if (not (string-match-p "\\`[[:digit:]]+\\'" content-length))
-              '(Bad-Request . "Invalid Content-Length")
-            (let ((wanted (string-to-number content-length))
-                  (remaining (- buffer-end (point))))
-              (if (< remaining wanted)
-                  'incomplete
-                (let ((body-end (+ (point) wanted)))
-                  (prog1 `( :method ,method
-                            :target ,target
-                            :headers ,headers
-                            :body ,(buffer-substring (point) body-end))
-                    (goto-char body-end)))))))
-         ;; Transfer-Encoding
-         (t
-          (when (not (equal transfer-encoding "chunked"))
-            (throw 'result '(Not-Implemented . "Unsupported Transfer-Encoding")))
-          (let (body)
-            (while t
-              (unless (looking-at http-server--chunk-regexp)
-                (throw 'result (if (search-forward "\r\n" nil t)
-                                   '(Bad-Request . "Invalid chunk size")
-                                 'incomplete)))
-              (goto-char (match-end 0))
-              (let* ((chunk-len-match (match-string 1))
-                     (chunk-len (string-to-number chunk-len-match 16))
-                     (chunk-end (+ (point) chunk-len)))
-                ;; Wait for the chunk data and the CRLF after it
-                (when (> (+ chunk-end 2) buffer-end)
-                  (throw 'result 'incomplete))
-                (when (zerop chunk-len)
-                  ;; Chunked trailer sections seem like an exotic HTTP feature
-                  (when (not (looking-at "\r\n"))
-                    (throw 'result '(Not-Implemented . "Chunked trailer sections not supported")))
+                ;; Parse headers
+                (while (looking-at http-server--header-line-regexp)
+                  (push `(,(match-string 1) . ,(or (match-string 2) "")) headers)
+                  (goto-char (match-end 0)))
+                (unless (looking-at "\r\n")
+                  ;; Whatever we are looking at is neither a valid header line
+                  ;; nor the end of the header section
+                  (throw 'result '(Bad-Request . "Invalid header")))
+                (setq headers (nreverse headers))
+                (goto-char (match-end 0))
+                (setf (http-server--parse-state-body-start state) (point))
+
+                ;; Decide how to read the body
+                (let* ((content-lengths
+                        (cl-loop for (name . value) in headers
+                                 when (string-equal-ignore-case name "Content-Length")
+                                 collect value))
+                       (transfer-encodings
+                        (cl-loop for (name . value) in headers
+                                 when (string-equal-ignore-case name "Transfer-Encoding")
+                                 collect value))
+                       (content-length (car content-lengths))
+                       (transfer-encoding (car transfer-encodings)))
+                  (cond
+                   ;; Ambiguous content lengths and transfer encodings are invalid
+                   ((cdr content-lengths)
+                    (throw 'result '(Bad-Request . "Multiple Content-Length headers")))
+                   ((cdr transfer-encodings)
+                    (throw 'result '(Bad-Request . "Multiple Transfer-Encoding headers")))
+                   ;; These are incompatible
+                   ((and content-length transfer-encoding)
+                    (throw 'result
+                           '(Bad-Request . "Content-Length and Transfer-Encoding are incompatible")))
+                   ;; Fixed-length body
+                   (content-length
+                    (unless (string-match-p "\\`[[:digit:]]+\\'" content-length)
+                      (throw 'result '(Bad-Request . "Invalid Content-Length")))
+                    (setf (http-server--parse-state-body-length state)
+                          (string-to-number content-length)))
+                   ;; Transfer-Encoding
+                   (transfer-encoding
+                    (unless (equal transfer-encoding "chunked")
+                      (throw 'result '(Not-Implemented . "Unsupported Transfer-Encoding")))
+                    (setf (http-server--parse-state-next-chunk state) (point)
+                          headers (assoc-delete-all "Transfer-Encoding" headers
+                                                    #'string-equal-ignore-case))))
+                  (setf (http-server--parse-state-head state)
+                        `( :method ,method
+                           :target ,target
+                           :headers ,headers)))))
+
+            ;; Parse the message body
+            (let ((head (http-server--parse-state-head state))
+                  (buffer-end (point-max)))
+              (cond
+               ;; Fixed-length body
+               ((http-server--parse-state-body-length state)
+                (let* ((body-start (http-server--parse-state-body-start state))
+                       (body-end (+ body-start (http-server--parse-state-body-length state))))
+                  (when (< buffer-end body-end)
+                    (throw 'result 'incomplete))
+                  (goto-char body-end)
+                  `(,@head :body ,(buffer-substring body-start body-end))))
+               ;; Chunked body
+               ((http-server--parse-state-next-chunk state)
+                (goto-char (http-server--parse-state-next-chunk state))
+                (while t
+                  (unless (looking-at http-server--chunk-regexp)
+                    (throw 'result (if (search-forward "\r\n" nil t)
+                                       '(Bad-Request . "Invalid chunk size")
+                                     'incomplete)))
                   (goto-char (match-end 0))
-                  (throw 'result
-                         `( :method ,method
-                            :target ,target
-                            :headers ,(assoc-delete-all "Transfer-Encoding" headers
-                                                        #'string-equal-ignore-case)
-                            :body ,(apply #'concat (reverse body)))))
-                (push (buffer-substring (point) chunk-end) body)
-                (goto-char chunk-end)
-                (when (not (looking-at "\r\n"))
-                  (throw 'result '(Bad-Request . "Chunk data exceeds declared length")))
-                (goto-char (match-end 0)))))))))))
+                  (let* ((chunk-len-match (match-string 1))
+                         (chunk-len (string-to-number chunk-len-match 16))
+                         (chunk-end (+ (point) chunk-len)))
+                    ;; Wait for the chunk data and the CRLF after it
+                    (when (> (+ chunk-end 2) buffer-end)
+                      (throw 'result 'incomplete))
+                    (when (zerop chunk-len)
+                      ;; Chunked trailer sections seem like an exotic HTTP feature
+                      (unless (looking-at "\r\n")
+                        (throw 'result '(Not-Implemented . "Chunked trailer sections not supported")))
+                      (goto-char (match-end 0))
+                      (throw 'result
+                             `(,@head :body ,(apply #'concat
+                                                    (reverse (http-server--parse-state-chunks
+                                                              state))))))
+                    (push (buffer-substring (point) chunk-end)
+                          (http-server--parse-state-chunks state))
+                    (goto-char chunk-end)
+                    (unless (looking-at "\r\n")
+                      (throw 'result '(Bad-Request . "Chunk data exceeds declared length")))
+                    (goto-char (match-end 0))
+                    ;; Resume after this chunk
+                    (setf (http-server--parse-state-next-chunk state) (point)))))
+               ;; No body announced, so the head is the request
+               (t head))))))
+    (unless (eq result 'incomplete)
+      (setq http-server--parse-state nil))
+    result))
 
 (defconst http-server--origin-form-regexp
   (rx-let ((unreserved (any (?a . ?z) (?A . ?Z) digit ?- ?. ?_ ?~))
