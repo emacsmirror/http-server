@@ -1,6 +1,7 @@
 ;;; http-server.el --- Speaks HTTP for you -*- lexical-binding: t -*-
 
 ;; Author: Marten Lienen <ml@martenlienen.com>
+;; Maintainer: Marten Lienen <ml@martenlienen.com>
 ;; URL: https://codeberg.org/martenlienen/http-server.el
 ;; Keywords: comm
 ;; Version: 0.2.0
