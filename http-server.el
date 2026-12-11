@@ -743,7 +743,9 @@ until the current one has been processed."
         ?\s
         (group-n 2 (one-or-more (not ?\s)))
         ?\s
-        "HTTP/1.1" ?\r?\n))
+        "HTTP/1."
+        (group-n 3 (any ?0 ?1))
+        ?\r?\n))
   "Regexp matching valid request lines.")
 
 (defconst http-server--header-line-regexp
@@ -831,12 +833,15 @@ After a successful parse, the next one will start at (point-min) again."
                 (throw 'result 'incomplete))
               (goto-char (point-min))
 
-              (let (method target headers)
+              (let (method target version-decimal headers)
                 ;; Parse request line
                 (unless (looking-at http-server--request-line-regexp)
                   (throw 'result '(Bad-Request . "Invalid request line")))
                 (setq method (match-string 1)
-                      target (match-string 2))
+                      target (match-string 2)
+                      version-decimal (match-string 3))
+                (unless (string-equal version-decimal "1")
+                  (throw 'result '(HTTP-Version-Not-Supported . "Unsupported version HTTP/1.0")))
                 (goto-char (match-end 0))
 
                 ;; Parse headers

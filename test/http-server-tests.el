@@ -552,6 +552,14 @@ xyz\r
 
 ;;; On-the-network HTTP interactions
 
+(ert-deftest http-server-rejects-unsupported-http-version ()
+  (with-server server (http-server-start
+                       :on-request (lambda (request) `(:status OK))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (let ((response (raw-response conn "GET / HTTP/1.0\r\nHost: localhost\r\n\r\n")))
+        (should (string-prefix-p "HTTP/1.1 505" response))))))
+
 (ert-deftest http-server-rejects-invalid-content-length ()
   (with-server server (http-server-start :log-level 'trace)
     (should (respond-with (plz-server 'post server "/"
