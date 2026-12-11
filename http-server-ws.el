@@ -7,26 +7,29 @@
 
 ;; This file is part of http-server.
 
-;; http-server is free software: you can redistribute it and/or modify it under the terms
-;; of the GNU General Public License as published by the Free Software Foundation, either
-;; version 3 of the License, or (at your option) any later version.
+;; http-server is free software: you can redistribute it and/or modify
+;; it under the terms of the GNU General Public License as published
+;; by the Free Software Foundation, either version 3 of the License,
+;; or (at your option) any later version.
 
-;; http-server is distributed in the hope that it will be useful, but WITHOUT ANY
-;; WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-;; PARTICULAR PURPOSE.  See the GNU General Public License for more details.
+;; http-server is distributed in the hope that it will be useful, but
+;; WITHOUT ANY WARRANTY; without even the implied warranty of
+;; MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the GNU
+;; General Public License for more details.
 
-;; You should have received a copy of the GNU General Public License along with
-;; http-server.  If not, see <https://www.gnu.org/licenses/>.
+;; You should have received a copy of the GNU General Public License
+;; along with http-server.  If not, see
+;; <https://www.gnu.org/licenses/>.
 
 ;;; Commentary:
 
-;; WebSocket (RFC 6455) support for http-server.el.
-;;
-;; This module implements the WebSocket protocol upgrade and data framing on top of
-;; http-server.el's TCP connection infrastructure.  After a successful HTTP upgrade
-;; handshake, the connection's process filter is switched to `http-server-ws--filter',
-;; which parses WebSocket frames, handles control frames (ping/pong/close), and
-;; reassembles fragmented messages.
+;; WebSocket (RFC 6455) support for http-server.el.  This module
+;; implements the WebSocket protocol upgrade and data framing on top
+;; of http-server.el's TCP connection infrastructure.  After a
+;; successful HTTP upgrade handshake, the connection's process filter
+;; is switched to `http-server-ws--filter', which parses WebSocket
+;; frames, handles control frames (ping/pong/close), and reassembles
+;; fragmented messages.
 ;;
 ;; Public API:
 ;;   `http-server-ws-send'   -- Send a text or binary message to a WebSocket client
@@ -172,11 +175,11 @@ the WebSocket connection."
 ;; - open: Messages flow in both directions.
 ;; - closing: The server has sent a close frame with
 ;;   `http-server-ws-close' and waits for the client's close frame.
-;; - closed: The WebSocket connection has ended and nothing is processed
-;;   anymore.  `http-server-ws--finish' enters this state first and only
-;;   then sends the final close frame, calls :on-close and closes the
-;;   TCP connection, because a send that blocks on a full socket buffer
-;;   can run the filter and the sentinel.
+;; - closed: The WebSocket connection has ended and nothing is
+;;   processed anymore.  `http-server-ws--finish' enters this state
+;;   first and only then sends the final close frame, calls :on-close
+;;   and closes the TCP connection, because a send that blocks on a
+;;   full socket buffer can run the filter and the sentinel.
 ;;
 ;; :close-requested is t once `http-server-ws-close' has been called
 ;; to distinguish sending on a lost connection from sending on a
