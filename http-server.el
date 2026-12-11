@@ -228,6 +228,12 @@ Useful for logging of long messages and binary blobs."
 
 ;;; Server life cycle
 
+(cl-defstruct (http-server--exchange (:constructor http-server--make-exchange))
+  "The state of one request on a connection until its response is complete."
+  (request nil :documentation "The request plist for handlers, nil if parsing failed.")
+  (close nil :documentation "Non-nil if the connection closes after the response.")
+  (on-abort nil :documentation "Functions to call in reverse order if the response is aborted."))
+
 (cl-defun http-server-start
     (&key (name "http-server")
           (host "0.0.0.0")
@@ -440,8 +446,7 @@ finalized and sent successfully."
                    (if (process-get proc :closed-by-server) 'server 'client)))
      (t
       ;; Register for future aborts
-      (process-put proc :on-abort
-                   (cons function (process-get proc :on-abort)))))))
+      (push function (http-server--exchange-on-abort (process-get proc :exchange)))))))
 
 ;;; Connection management
 
@@ -481,10 +486,12 @@ MESSAGE contains additional information."
   "Close connection PROC: delete the process and its buffers.
 
 Call the :on-abort functions of a request that is still in progress."
-  (let ((on-abort (reverse (process-get proc :on-abort))))
+  (let* ((exchange (process-get proc :exchange))
+         (on-abort (and exchange (reverse (http-server--exchange-on-abort exchange)))))
     ;; `delete-process' runs the sentinel, which calls this function
     ;; again
-    (process-put proc :on-abort nil)
+    (when exchange
+      (setf (http-server--exchange-on-abort exchange) nil))
     (when (process-live-p proc)
       ;; Tells `http-server--send-chunk' and the on-abort functions
       ;; that the server closed the connection, not the client
@@ -510,10 +517,14 @@ Call the :on-abort functions of a request that is still in progress."
            thereis (and (eq name 'Connection)
                         (member-ignore-case "close" (split-string value "," t "[ \t]*")))))
 
-(defun http-server--begin-response (proc close)
-  "Prepare connection PROC for responding to a new request.
+(defun http-server--begin-response (proc request close)
+  "Prepare connection PROC for responding to REQUEST.
 
-If CLOSE is non-nil, close PROC after the response.
+REQUEST is the structured request plist or nil if there is none, because
+the request could not be parsed.  Destructively add the new request ID
+as :id and remember REQUEST in a new `http-server--exchange' on PROC
+until the response is complete.  If CLOSE is non-nil, close PROC after
+the response.
 
 The :state of PROC tracks the response through the states
   idle              -- waiting for a request
@@ -525,9 +536,12 @@ longer controlled by http-server.
 
 Return the ID of the new request."
   (process-put proc :state 'awaiting-response)
-  (process-put proc :close close)
   (let ((request-id (1+ (process-get proc :request-id))))
     (process-put proc :request-id request-id)
+    (process-put proc :exchange
+                 (http-server--make-exchange
+                  :request (and request (plist-put request :id request-id))
+                  :close close))
     request-id))
 
 (defun http-server--request-pending-p (proc)
@@ -536,15 +550,16 @@ Return the ID of the new request."
 
 (defun http-server--finalize-response (proc)
   "Close PROC after a complete response or handle the next request."
-  (process-put proc :state 'idle)
-  (process-put proc :on-abort nil)
-  (if (process-get proc :close)
-      (http-server--close-connection proc)
-    (http-server--log proc (trace "Keeping connection alive"))
-    ;; Requests might have arrived during the response.  Handle them
-    ;; from a timer to clear the stack.
-    (when (http-server--request-pending-p proc)
-      (run-at-time 0 nil #'http-server--process-request proc))))
+  (let ((close (http-server--exchange-close (process-get proc :exchange))))
+    (process-put proc :state 'idle)
+    (process-put proc :exchange nil)
+    (if close
+        (http-server--close-connection proc)
+      (http-server--log proc (trace "Keeping connection alive"))
+      ;; Requests might have arrived during the response.  Handle them
+      ;; from a timer to clear the stack.
+      (when (http-server--request-pending-p proc)
+        (run-at-time 0 nil #'http-server--process-request proc)))))
 
 (defun http-server--abort-response (proc err)
   "Abort the response on PROC because of error ERR.
@@ -612,7 +627,7 @@ until the current one has been processed."
                     (http-server--log-fill (http-server--log-escape (buffer-string))))))
          ;; We cannot know where the next request would start
          (http-server--send-response
-          proc (http-server--begin-response proc t) `(:status ,status)))
+          proc (http-server--begin-response proc nil t) `(:status ,status)))
 
         ;; Parsing succeeded
         (raw-request
@@ -645,14 +660,13 @@ until the current one has been processed."
               (debug (format "Could not decode request: %s" context)))
             ;; Reject request targets other than origin-form
             (http-server--send-response
-             proc (http-server--begin-response proc t) `(:status ,status)))
+             proc (http-server--begin-response proc nil t) `(:status ,status)))
 
            ;; Structuring succeeded
            (request
-            (let* ((request-id (http-server--begin-response
-                                proc (http-server--connection-close-p
-                                      (plist-get request :headers))))
-                   (request (plist-put request :id request-id)))
+            (let ((request-id (http-server--begin-response
+                               proc request (http-server--connection-close-p
+                                             (plist-get request :headers)))))
               ;; Any request could be an Upgrade request, so check that first
               (if-let* ((on-upgrade (process-get proc :on-upgrade))
                         ((alist-get 'Upgrade (plist-get request :headers))))
@@ -961,15 +975,16 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
   (let* ((status (or (plist-get response :status) (process-get proc :default-status)))
          (headers (plist-get response :headers))
          (body (plist-get response :body))
+         (exchange (process-get proc :exchange))
          (close (and (not upgrade)
-                     (or (process-get proc :close)
+                     (or (http-server--exchange-close exchange)
                          (http-server--connection-close-p headers)))))
 
     ;; RFC 9112 §9.6: A server that closes the connection should send
     ;; the close option
     (when (and close (not (http-server--connection-close-p headers)))
       (setq headers (cons '(Connection . "close") headers)))
-    (process-put proc :close close)
+    (setf (http-server--exchange-close exchange) close)
 
     ;; Resolve status to a status line string
     (let ((status-line (if (stringp status)
@@ -1021,7 +1036,7 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
             ;; the request cannot be aborted anymore
             (progn
               (process-put proc :state 'upgraded)
-              (process-put proc :on-abort nil))
+              (process-put proc :exchange nil))
           (process-put proc :state 'headers-sent))
         (http-server--log proc
           (info (format "< %s" status-line))
