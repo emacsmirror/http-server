@@ -8,6 +8,8 @@ The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]
 ~http-server-start~ binds to =127.0.0.1= instead of =0.0.0.0=, so servers are no longer reachable from the network by default. Pass ~:host "0.0.0.0" :allowed-hosts t~ to restore the old behavior. Requests must now have exactly one =Host= header (=400 Bad Request= otherwise) naming an allowed host (=421 Misdirected Request= otherwise) to prevent DNS rebinding. See ~:allowed-hosts~, which defaults to =localhost=, =127.0.0.1=, =[::1]= and ~:host~ and accepts ~t~ to allow any host.
 *** Raw request paths and queries
 ~:path~ and ~:query~ in the request plist are now raw, percent-encoded strings instead of decoded, because decoding made encoded delimiters such as =%2F= and =%26= indistinguishable from real ones. ~:query~ is ~nil~ instead of ~""~ if the request target has no query. Use ~http-server-decode-path~ and ~http-server-decode-query~ to decode them.
+*** Verify Origin header of WebSockets
+~http-server-ws-on-upgrade~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
 ** Added
 *** Decoding helpers for paths and queries
 ~http-server-decode-path~ decodes a path into a list of segments and ~http-server-decode-query~ decodes a query into an alist of query parameters. Both signal the new error ~http-server-bad-request~ for invalid UTF-8.

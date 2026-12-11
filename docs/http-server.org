@@ -322,11 +322,13 @@ Here is a complete echo server example:
               (_ nil))))))  ; reject other paths with default-status
 #+end_src
 
-- Function: http-server-ws-on-upgrade on-websocket ::
+- Function: http-server-ws-on-upgrade on-websocket &key allowed-origins ::
 
   Return an upgrade handler for use as ~:on-upgrade~ in ~http-server-start~. The returned handler is a function of three arguments ~(PROC REQUEST SEND-RESPONSE)~ as required by ~:on-upgrade~. It validates the WebSocket request and, if valid, calls ON-WEBSOCKET with the request.
 
   ON-WEBSOCKET follows the same sync/async calling convention as ~:on-request~ (see [[*Request Handlers]]): if it accepts one argument it must return its result synchronously; if it accepts two arguments it receives a continuation RESPOND and must ~(funcall RESPOND RESULT)~ exactly once.
+
+  ALLOWED-ORIGINS is a list of additional origins such as ~"https://example.com"~ whose web pages may connect. Otherwise, pages from origins other than the server itself get =403 Forbidden=. Set it to ~t~ to accept any origin, for example to have ON-WEBSOCKET check the =Origin= header itself.
 
   The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see [[*Requests]]), plus an additional ~:protocols~ property. Its value is a list of subprotocol strings from the client's =Sec-WebSocket-Protocol= headers, or ~nil~ if none were requested.
 

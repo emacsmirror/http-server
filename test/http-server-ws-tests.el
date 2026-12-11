@@ -71,16 +71,18 @@
   "RFC 6455 example Sec-WebSocket-Key value.")
 
 (cl-defun ws-make-upgrade-request (&key (method "GET") (path "/") (host "localhost")
-                                        (version "13") (key ws-upgrade-key))
+                                        (version "13") (key ws-upgrade-key) origin)
   "Build a raw WebSocket upgrade request string.
 METHOD, PATH, HOST, VERSION, and KEY are keyword arguments with sensible defaults.
-Set KEY to nil to omit the Sec-WebSocket-Key header."
+Set KEY to nil to omit the Sec-WebSocket-Key header.  ORIGIN is the
+Origin header, if any."
   (concat method " " path " HTTP/1.1\r\n"
           "Host: " host "\r\n"
           "Upgrade: websocket\r\n"
           "Connection: Upgrade\r\n"
           (when key (concat "Sec-WebSocket-Key: " key "\r\n"))
           "Sec-WebSocket-Version: " version "\r\n"
+          (when origin (concat "Origin: " origin "\r\n"))
           "\r\n"))
 
 (defmacro with-websocket (ws form &rest body)
@@ -451,6 +453,46 @@ This simulates two frames arriving in quick succession."
       (let ((response (ws-wait-for-data conn)))
         (should (string-match-p "426" response))
         (should (string-match-p "Sec-WebSocket-Version: 13" response))))))
+
+(defun ws-origin-accepted-p (origins origin &optional host)
+  "Return non-nil if an upgrade from ORIGIN to HOST is accepted.
+
+ORIGINS is the :allowed-origins of the upgrade handler.  Fail if a
+rejected request reaches the handler or gets a status other than 403."
+  (let (called)
+    (with-server server
+        (http-server-start
+         :on-upgrade (http-server-ws-on-upgrade
+                      (lambda (_req)
+                        (setq called t)
+                        (list :on-message #'ignore))
+                      :allowed-origins origins))
+      (with-raw-connection conn server
+        (ws-raw-send conn (ws-make-upgrade-request :origin origin
+                                                   :host (or host "localhost:80")))
+        (let ((accepted (string-match-p "\\`HTTP/1.1 101 " (ws-wait-for-data conn))))
+          (unless accepted
+            (should-not called)
+            (with-current-buffer (process-buffer conn)
+              (should (string-prefix-p "HTTP/1.1 403 " (buffer-string)))))
+          accepted)))))
+
+(ert-deftest http-server-ws-upgrade-same-origin ()
+  "By default, only web pages of the server itself can connect."
+  (dolist (origin '(nil "http://localhost:80" "https://localhost:80" "http://LOCALHOST:80"))
+    (should (ws-origin-accepted-p nil origin)))
+  (should (ws-origin-accepted-p nil "http://localhost" "LOCALHOST"))
+  (dolist (origin '("http://evil.example" "http://localhost" "http://localhost:3000"
+                    "http://localhost:80.evil.example" "http://127.0.0.1:80"
+                    "localhost:80" "null" ""))
+    (should-not (ws-origin-accepted-p nil origin))))
+
+(ert-deftest http-server-ws-upgrade-allowed-origins ()
+  (dolist (origin '("https://app.example" "http://localhost:80"))
+    (should (ws-origin-accepted-p '("https://App.example") origin)))
+  (dolist (origin '("http://app.example" "https://app.example:81"))
+    (should-not (ws-origin-accepted-p '("https://App.example") origin)))
+  (should (ws-origin-accepted-p t "http://evil.example")))
 
 (ert-deftest http-server-ws-upgrade-missing-key ()
   "Missing Sec-WebSocket-Key results in 400."

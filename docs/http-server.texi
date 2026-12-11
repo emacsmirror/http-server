@@ -416,10 +416,12 @@ Here is a complete echo server example:
             (_ nil))))))  ; reject other paths with default-status
 @end lisp
 
-@defun http-server-ws-on-upgrade on-websocket
+@defun http-server-ws-on-upgrade on-websocket &key allowed-origins
 Return an upgrade handler for use as @code{:on-upgrade} in @code{http-server-start}. The returned handler is a function of three arguments @code{(PROC REQUEST SEND-RESPONSE)} as required by @code{:on-upgrade}. It validates the WebSocket request and@comma{} if valid@comma{} calls ON-WEBSOCKET with the request.
 
 ON-WEBSOCKET follows the same sync/async calling convention as @code{:on-request} (see @ref{Request Handlers}): if it accepts one argument it must return its result synchronously; if it accepts two arguments it receives a continuation RESPOND and must @code{(funcall RESPOND RESULT)} exactly once.
+
+ALLOWED-ORIGINS is a list of additional origins such as @code{"https://example.com"} whose web pages may connect. Otherwise@comma{} pages from origins other than the server itself get @samp{403 Forbidden}. Set it to @code{t} to accept any origin@comma{} for example to have ON-WEBSOCKET check the @samp{Origin} header itself.
 
 The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see @ref{Requests})@comma{} plus an additional @code{:protocols} property. Its value is a list of subprotocol strings from the client's @samp{Sec-WebSocket-Protocol} headers@comma{} or @code{nil} if none were requested.
 @end defun

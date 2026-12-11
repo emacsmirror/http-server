@@ -56,12 +56,18 @@
   (let ((hash (sha1 (concat client-key http-server-ws--guid) nil nil t)))
     (base64-encode-string hash t)))
 
-(defun http-server-ws-on-upgrade (on-websocket)
+(cl-defun http-server-ws-on-upgrade (on-websocket &key allowed-origins)
   "Return an upgrade handler for use as :on-upgrade in `http-server-start'.
 
 The returned handler is a function of three arguments (PROC REQUEST
 SEND-RESPONSE) as required by the :on-upgrade calling convention.  It
 validates the WebSocket handshake and, if valid, calls ON-WEBSOCKET.
+
+ALLOWED-ORIGINS is a list of additional origins such as
+\"https://example.com\" whose web pages may connect.  Otherwise, pages
+from origins other than the server itself get 403 Forbidden.  Set to t
+to accept any origin, for example to have ON-WEBSOCKET check the Origin
+header itself.
 
 ON-WEBSOCKET is called when a valid WebSocket upgrade request arrives.
 If it accepts one argument, it is called synchronously as (funcall
@@ -106,16 +112,33 @@ Sec-WebSocket-Protocol response header.  Must be one of the values in
 the :protocols list on REQUEST or nil to decline subprotocol
 negotiation."
   (lambda (proc request send-response)
-    (http-server-ws--handle-upgrade proc request on-websocket send-response)))
+    (http-server-ws--handle-upgrade
+     proc request on-websocket send-response allowed-origins)))
 
-(defun http-server-ws--handle-upgrade (proc request on-websocket send-response)
+(defun http-server-ws--origin-allowed-p (headers allowed-origins)
+  "Return non-nil if a page from the Origin in HEADERS may connect.
+
+ALLOWED-ORIGINS is as in `http-server-ws-on-upgrade'."
+  (let ((origin (alist-get 'Origin headers))
+        (host (alist-get 'Host headers)))
+    (or (eq allowed-origins t)
+        ;; Non-browser clients usually do not send Origin
+        (not origin)
+        ;; Accept any scheme because a proxy could have terminated TLS
+        (member-ignore-case origin `(,(concat "http://" host)
+                                     ,(concat "https://" host)
+                                     ,@allowed-origins)))))
+
+(defun http-server-ws--handle-upgrade
+    (proc request on-websocket send-response allowed-origins)
   "Validate the WebSocket handshake in REQUEST on PROC, then upgrade.
 
 ON-WEBSOCKET is the user-supplied callback.  To accept the upgrade it
 must return a plist with at least :on-message.  To reject, it returns a
 normal HTTP response plist.  SEND-RESPONSE is a callback to send an
 asynchronous HTTP response, such as 101 Switching Protocols to accept
-the WebSocket connection."
+the WebSocket connection.  ALLOWED-ORIGINS is as in
+`http-server-ws-on-upgrade'."
   (catch 'http-server-ws--upgrade-done
     (let* ((headers (plist-get request :headers))
            (version (alist-get 'Sec-WebSocket-Version headers))
@@ -136,6 +159,13 @@ the WebSocket connection."
       ;; Sec-WebSocket-Key must be present
       (when (not key)
         (funcall send-response '(:status Bad-Request))
+        (throw 'http-server-ws--upgrade-done nil))
+
+      ;; RFC 6455 §10.2: Verify the origin
+      (unless (http-server-ws--origin-allowed-p headers allowed-origins)
+        (http-server--log proc
+          (info (format "Origin %s not allowed" (alist-get 'Origin headers))))
+        (funcall send-response '(:status Forbidden))
         (throw 'http-server-ws--upgrade-done nil))
 
       ;; Parse Sec-WebSocket-Protocol headers (comma-separated values allowed)
