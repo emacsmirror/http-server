@@ -166,8 +166,9 @@ for the official registry.")
 CLAUSES are evaluated in turn, so one call can log at multiple log
 levels.
 
-Each clause is (LEVEL BODY...).  If the log-level of PROC is below LEVEL,
-evaluate BODY for a message.  If the message is nil, nothing is logged."
+Each clause is (LEVEL BODY...).  If the log-level of PROC is at or above
+LEVEL, evaluate BODY for a message.  If the message is nil, nothing is
+logged."
   (declare (indent 1) (debug (form &rest (symbolp body))))
   (let ((log-buffer (gensym "log-buffer"))
         (point-at-max (gensym "point-at-max"))
@@ -271,7 +272,7 @@ query.  HEADERS is an alist of (NAME . VALUE) header fields where NAME
 is a symbol such as \\='Content-Type and VALUE is a string.  BODY is a
 unibyte string without any decoding applied.  CONNECTION is the network
 connection to the client, see info node `(elisp)Network'.  ID
-distinguishes multiple request on the same persistent CONNECTION.  Use
+distinguishes multiple requests on the same persistent CONNECTION.  Use
 `http-server-decode-path' and `http-server-decode-query' to decode PATH
 and QUERY into path segments and query parameters, respectively.
 
@@ -314,7 +315,7 @@ KEEP-OPEN finalized a response with a Connection: close header.
 Whenever a request contains an Upgrade header, ON-UPGRADE is called
 as (funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE) if present.
 REQUEST is the request plist and SEND-RESPONSE is a function that sends
-a response to CONNECTION. If the response has status
+a response to CONNECTION.  If the response has status
 101 (Switching-Protocols), the connection stays open after sending the
 response and ON-UPGRADE is expected to assume control of the connection.
 CONNECTION is the network connection to the client, see info
@@ -322,9 +323,9 @@ node `(elisp)Network'.  Use `http-server-ws-on-upgrade' from
 http-server-ws.el to create a WebSocket upgrade handler.
 
 If no LOG-BUFFER is given, a buffer named *NAME* is created
-automatically for logging. Set LOG-BUFFER to nil explicitly to disable
-logging. LOG-LEVEL sets the server log level and must be one of
-\\='trace, \\='debug, \\='info, \\='warning, \\='error or nil. If it is
+automatically for logging.  Set LOG-BUFFER to nil explicitly to disable
+logging.  LOG-LEVEL sets the server log level and must be one of
+\\='trace, \\='debug, \\='info, \\='warning, \\='error or nil.  If it is
 nil, logging happens according to `http-server-log-level'.
 
 If KILL-LOG-BUFFER is t, kill the log buffer when stopping the server.
@@ -332,7 +333,7 @@ If KILL-CONNECTION-BUFFERS is t, kill connection buffers when
 connections are closed.
 
 By default, the server accepts only the standard methods and headers
-listed in `http-server-methods' and `http-server-headers'. To accept
+listed in `http-server-methods' and `http-server-headers'.  To accept
 others, pass list of method and header symbols as EXTRA-METHODS and
 EXTRA-HEADERS, respectively.
 
@@ -660,7 +661,7 @@ until the current one has been processed."
            (`(,(and status (pred (not keywordp))) . ,context)
             (http-server--log proc
               (debug (format "Could not decode request: %s" context)))
-            ;; Reject request targets other than origin-form
+            ;; Reject invalid or disallowed requests
             (http-server--send-response
              proc (http-server--begin-response proc nil t) `(:status ,status)))
 

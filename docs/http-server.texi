@@ -81,6 +81,18 @@ Examples
 
 http-server speaks HTTP for you. It is a building block for other packages that want to offer an HTTP server inside of Emacs to communicate with the user or external programs. http-server's minimal design makes no assumptions on what that package will do with the server. It gets out of your way and grants you full control and responsibility over any aspect of the server that is not directly tied to the HTTP protocol itself.
 
+It is designed to stand out in a several ways:
+@enumerate
+@item
+http-server is a library to be used by other Elisp code that @emph{handles network communication correctly and gracefully}. Many things can go wrong on the network and http-server also handles the unhappy paths for you such as unexpected bytes or dropped connections. On the happy path@comma{} it implements all relevant parts of HTTP such as chunked encoding (todo add more examples). Don't worry how something is encoded on the network@comma{} just handle requests.
+@item
+http-server @emph{grants full power to the request handler}. You can write asynchronous request handlers@comma{} stream responses@comma{} accept any type of request body@comma{} and react to dropped connections. If there is something you want to do and it does not conflict with the HTTP standard@comma{} http-server won't stand in your way.
+@item
+http-server has @emph{great logging}. Each server gets its own log buffer where you can inspect network traffic at five log levels down to individual request bodies.
+@item
+http-server has @emph{no interactive functions@comma{} customizations@comma{} user-visible buffers@comma{} or global state}. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
+@end enumerate
+
 Conceptually@comma{} http-server is similar to Rust's @uref{https://hyper.rs/, hyper} or Node.js' @uref{https://nodejs.org/api/http.html#http, HTTP module}. To be more precise@comma{} http-server
 @itemize
 @item
@@ -134,7 +146,7 @@ HOST and PORT specify the network address to bind to. HOST defaults to @code{"0.
 
 ON-REQUEST is the HTTP request handler function. See @ref{Request Handlers}@comma{} @ref{Requests} and @ref{Responses}.
 
-ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE PROC REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Use @code{http-server-ws-on-upgrade} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
+ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Use @code{http-server-ws-on-upgrade} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
 
 LOG-BUFFER controls where log messages go. If not given@comma{} a buffer named @samp{*NAME*} is created automatically. Set LOG-BUFFER to @code{nil} explicitly to disable logging. See @ref{Logging}.
 
