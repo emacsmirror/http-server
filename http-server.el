@@ -353,6 +353,8 @@ symbol to use as the header name.  The default is #\\='ignore, which
 drops all unknown headers.  Use #\\='intern to accept all headers using
 their original name as a symbol or #\\='identity to keep them as
 strings."
+  (unless (or (null log-level) (memq log-level http-server-log-levels))
+    (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
   (let* ((known-methods
           (let ((h (make-hash-table :test 'equal
                                     :size (+ (length http-server-methods)
@@ -384,6 +386,9 @@ strings."
                      (status-line (format "%s %s" code phrase)))
                 (puthash sym status-line h)
                 (puthash code status-line h)))))
+         (_ (unless (gethash default-status known-statuses)
+              (signal 'http-server-error
+                      (list (format "Unknown default status %S" default-status)))))
          (allowed-hosts
           (if (eq allowed-hosts t)
               t
