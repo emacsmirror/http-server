@@ -287,7 +287,9 @@ as (funcall BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message
 body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK
 CHUNK :keep-open KEEP-OPEN) where CHUNK is a unibyte string to send and
 KEEP-OPEN, if t, will keep the response open for more chunks.
-Otherwise, the response will be finalized.
+Otherwise, the response will be finalized.  The response to a HEAD
+request has the headers of the equivalent GET response but never a
+message body, so BODY is not sent and a BODY function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
@@ -1056,6 +1058,10 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
             (t "No message body")))))
 
       (cond
+       ;; RFC 9110 §9.3.2: The response to HEAD has the headers of the
+       ;; GET response but no body
+       ((eq (plist-get (http-server--exchange-request exchange) :method) 'HEAD)
+        (unless upgrade (http-server--finalize-response proc)))
        ((stringp body)
         (http-server--process-send-string proc body)
         (unless upgrade (http-server--finalize-response proc)))

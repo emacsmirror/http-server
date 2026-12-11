@@ -1190,5 +1190,38 @@ They run in order of registration, even if one of them fails."
       (wait-for reasons)
       (should (equal reasons '(client))))))
 
+;;; HEAD requests
+
+(ert-deftest http-server-head-response-has-no-body ()
+  (with-server server (http-server-start
+                       :on-request
+                       (lambda (request)
+                         (pcase (plist-get request :path)
+                           ("/string" '(:body "hello"))
+                           ("/function" `(:body ,(lambda (send-chunk)
+                                                   (funcall send-chunk "hello"))))
+                           (_ '(:status OK :body "next"))))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (dolist (path '("/string" "/function"))
+        (process-send-string conn (format "HEAD %s HTTP/1.1\r\nHost: x\r\n\r\n" path))
+        (let ((received (raw-received conn)))
+          (should (string-prefix-p "HTTP/1.1 404 " received))
+          (should (string-suffix-p "\r\n\r\n" received)))
+        (with-current-buffer (process-buffer conn) (erase-buffer)))
+      ;; The connection is still in sync
+      (should (string-suffix-p "next"
+                               (raw-response conn "GET /next HTTP/1.1\r\nHost: x\r\n\r\n"))))))
+
+(ert-deftest http-server-head-response-keeps-content-length ()
+  (with-server server (http-server-start
+                       :on-request (lambda (_request) '(:status OK :body "hello"))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (process-send-string conn "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (let ((received (raw-received conn)))
+        (should (equal (raw-header received "Content-Length") '("5")))
+        (should (string-suffix-p "\r\n\r\n" received))))))
+
 (provide 'http-server-tests)
 ;;; http-server-tests.el ends here
