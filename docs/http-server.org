@@ -61,13 +61,15 @@ Stop it with:
   (http-server-stop my-server)
 #+end_src
 
-- Function: http-server-start &key name host port on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-headers ::
+- Function: http-server-start &key name host port allowed-hosts on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-headers ::
 
   Start and return an HTTP server.
 
   NAME determines the process name for the server and client connections. It defaults to ~"http-server"~.
 
-  HOST and PORT specify the network address to bind to. HOST defaults to ~"0.0.0.0"~. The default of ~t~ for PORT chooses any free port. Use ~http-server-url~ to discover the URL of the server when using a random port.
+  HOST and PORT specify the network address to bind to. HOST defaults to the loopback address ~"127.0.0.1"~, so only local programs can connect. Pass ~"0.0.0.0"~ to bind to all interfaces. The default of ~t~ for PORT chooses any free port. Use ~http-server-url~ to discover the URL of the server when using a random port.
+
+  ALLOWED-HOSTS is a list of case-insensitive host names to accept requests to, i.e. which values are allowed for the =Host= header, to prevent DNS rebinding attacks. Other requests get =421 Misdirected Request=. The default allows ~localhost~, ~127.0.0.1~, ~[::1]~ and HOST. Set it to ~t~ to accept any =Host= value.
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 
@@ -643,6 +645,7 @@ Respond to GET requests with the client's IP address and the current time if the
   (setq my-server
         (http-server-start
          :host "0.0.0.0"
+         :allowed-hosts t
          :name "my-ip"
          :on-request
          (lambda (request)
@@ -705,8 +708,8 @@ To disable logging entirely, pass ~:log-buffer nil~ explicitly:
 An example log at ~trace~ level could, for example, look like
 
 #+begin_src text
-  2026/04/07 16:59:45.561 INFO  0.0.0.0:37743: Server started
-  2026/04/07 16:59:46.819 INFO  0.0.0.0:37743: New connection: (127.0.0.1 35230) - accept from 127.0.0.1
+  2026/04/07 16:59:45.561 INFO  127.0.0.1:37743: Server started
+  2026/04/07 16:59:46.819 INFO  127.0.0.1:37743: New connection: (127.0.0.1 35230) - accept from 127.0.0.1
   2026/04/07 16:59:46.819 DEBUG 127.0.0.1:35230: Chunk received: 599 bytes
   2026/04/07 16:59:46.819 INFO  127.0.0.1:35230: > GET /
   2026/04/07 16:59:46.819 DEBUG 127.0.0.1:35230: > Host: 127.0.0.1:37743
@@ -747,8 +750,8 @@ An example log at ~trace~ level could, for example, look like
   Generate a URL for PATH on SERVER using PROTOCOL. PATH defaults to ~"/"~. PROTOCOL defaults to ~"http"~. This is useful when the server was started with ~:port t~ and you need to discover the assigned port.
 
   #+begin_src emacs-lisp
-    (http-server-url my-server)        ;=> "http://0.0.0.0:54321/"
-    (http-server-url my-server "/api") ;=> "http://0.0.0.0:54321/api"
+    (http-server-url my-server)        ;=> "http://127.0.0.1:54321/"
+    (http-server-url my-server "/api") ;=> "http://127.0.0.1:54321/api"
   #+end_src
 
 * HTTP Feature Summary

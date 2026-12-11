@@ -137,12 +137,14 @@ Stop it with:
 (http-server-stop my-server)
 @end lisp
 
-@defun http-server-start &key name host port on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-headers
+@defun http-server-start &key name host port allowed-hosts on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-headers
 Start and return an HTTP server.
 
 NAME determines the process name for the server and client connections. It defaults to @code{"http-server"}.
 
-HOST and PORT specify the network address to bind to. HOST defaults to @code{"0.0.0.0"}. The default of @code{t} for PORT chooses any free port. Use @code{http-server-url} to discover the URL of the server when using a random port.
+HOST and PORT specify the network address to bind to. HOST defaults to the loopback address @code{"127.0.0.1"}@comma{} so only local programs can connect. Pass @code{"0.0.0.0"} to bind to all interfaces. The default of @code{t} for PORT chooses any free port. Use @code{http-server-url} to discover the URL of the server when using a random port.
+
+ALLOWED-HOSTS is a list of case-insensitive host names to accept requests to@comma{} i.e. which values are allowed for the @samp{Host} header@comma{} to prevent DNS rebinding attacks. Other requests get @samp{421 Misdirected Request}. The default allows @code{localhost}@comma{} @code{127.0.0.1}@comma{} @code{[::1]} and HOST@. Set it to @code{t} to accept any @samp{Host} value.
 
 ON-REQUEST is the HTTP request handler function. See @ref{Request Handlers}@comma{} @ref{Requests} and @ref{Responses}.
 
@@ -765,6 +767,7 @@ Respond to GET requests with the client's IP address and the current time if the
 (setq my-server
       (http-server-start
        :host "0.0.0.0"
+       :allowed-hosts t
        :name "my-ip"
        :on-request
        (lambda (request)
@@ -829,8 +832,8 @@ Return the log buffer of SERVER@comma{} or @code{nil} if logging is disabled.
 An example log at @code{trace} level could@comma{} for example@comma{} look like
 
 @example
-2026/04/07 16:59:45.561 INFO  0.0.0.0:37743: Server started
-2026/04/07 16:59:46.819 INFO  0.0.0.0:37743: New connection: (127.0.0.1 35230) - accept from 127.0.0.1
+2026/04/07 16:59:45.561 INFO  127.0.0.1:37743: Server started
+2026/04/07 16:59:46.819 INFO  127.0.0.1:37743: New connection: (127.0.0.1 35230) - accept from 127.0.0.1
 2026/04/07 16:59:46.819 DEBUG 127.0.0.1:35230: Chunk received: 599 bytes
 2026/04/07 16:59:46.819 INFO  127.0.0.1:35230: > GET /
 2026/04/07 16:59:46.819 DEBUG 127.0.0.1:35230: > Host: 127.0.0.1:37743
@@ -871,8 +874,8 @@ An example log at @code{trace} level could@comma{} for example@comma{} look like
 Generate a URL for PATH on SERVER using PROTOCOL@. PATH defaults to @code{"/"}. PROTOCOL defaults to @code{"http"}. This is useful when the server was started with @code{:port t} and you need to discover the assigned port.
 
 @lisp
-(http-server-url my-server)        ;=> "http://0.0.0.0:54321/"
-(http-server-url my-server "/api") ;=> "http://0.0.0.0:54321/api"
+(http-server-url my-server)        ;=> "http://127.0.0.1:54321/"
+(http-server-url my-server "/api") ;=> "http://127.0.0.1:54321/api"
 @end lisp
 @end defun
 

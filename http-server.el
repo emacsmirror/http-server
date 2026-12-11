@@ -237,8 +237,9 @@ Useful for logging of long messages and binary blobs."
 
 (cl-defun http-server-start
     (&key (name "http-server")
-          (host "0.0.0.0")
+          (host "127.0.0.1")
           (port t)
+          allowed-hosts
           on-request
           on-upgrade
           (log-buffer nil log-buffer-given)
@@ -252,9 +253,17 @@ Useful for logging of long messages and binary blobs."
   "Start and return an HTTP server on HOST and PORT.
 
 NAME determines the process name for the server and client connections.
-HOST and PORT specify the network address to bind to.  The default of t
-for PORT chooses any free port.  `http-server-url' returns the URL of the
-server with the chosen port.
+HOST and PORT specify the network address to bind to.  HOST defaults to
+the loopback address, so only local programs can connect.  Pass
+\"0.0.0.0\" to bind to all interfaces.  The default of t for PORT
+chooses any free port.  `http-server-url' returns the URL of the server
+with the chosen port.
+
+ALLOWED-HOSTS is a list of case-insensitive host names to accept
+requests to, i.e. which values are allowed for the Host header, to
+prevent DNS rebinding attacks.  Other requests get 421 Misdirected
+Request.  The default allows localhost, 127.0.0.1, [::1] and HOST.  Set
+to t to accept any Host value.
 
 ON-REQUEST is a synchronous or asynchronous request handler.  If
 ON-REQUEST takes a single argument, it is called as (funcall ON-REQUEST
@@ -369,6 +378,14 @@ strings."
                      (status-line (format "%s %s" code phrase)))
                 (puthash sym status-line h)
                 (puthash code status-line h)))))
+         (allowed-hosts
+          (if (eq allowed-hosts t)
+              t
+            (mapcar #'downcase
+                    (or allowed-hosts
+                        (list "localhost" "127.0.0.1" "[::1]"
+                              ;; Host headers bracket IPv6 literals
+                              (if (string-search ":" host) (format "[%s]" host) host))))))
          (server (make-network-process
                   :name name
                   :buffer nil
@@ -382,6 +399,7 @@ strings."
                             :known-headers ,known-headers
                             :unknown-headers ,unknown-headers
                             :known-statuses ,known-statuses
+                            :allowed-hosts ,allowed-hosts
                             :on-request ,on-request
                             :on-upgrade ,on-upgrade
                             :log-level ,log-level
@@ -465,6 +483,7 @@ MESSAGE contains additional information."
                      :known-headers
                      :unknown-headers
                      :known-statuses
+                     :allowed-hosts
                      :on-request
                      :on-upgrade
                      :log-buffer
@@ -932,26 +951,64 @@ After a successful parse, the next one will start at (point-min) again."
 Verify methods and headers against SERVER.
 
 Add the connection PROC to the request as an escape hatch."
-  (catch 'result
-    (let* ((method (or (gethash (plist-get request :method) (process-get proc :known-methods))
-                       (throw 'result '(Bad-Request . "Unknown method"))))
-           (target (or (http-server--split-origin-form-target (plist-get request :target))
-                       (throw 'result '(Bad-Request . "Request target not in origin-form"))))
-           (known-headers (process-get proc :known-headers))
-           (unknown-headers (process-get proc :unknown-headers))
-           (headers
-            (let (headers)
-              (dolist (header (plist-get request :headers) (nreverse headers))
-                (if-let* ((symbol (gethash (downcase (car header)) known-headers)))
-                    (push (cons symbol (cdr header)) headers)
-                  (when-let* ((symbol (funcall unknown-headers (car header))))
-                    (push (cons symbol (cdr header)) headers)))))))
-      `( :method ,method
-         :path ,(car target)
-         :query ,(cdr target)
-         :headers ,headers
-         :body ,(plist-get request :body)
-         :connection ,proc))))
+  (let* ((method (gethash (plist-get request :method)
+                          (process-get proc :known-methods)))
+         (raw-target (plist-get request :target))
+         (target (http-server--split-origin-form-target raw-target))
+         (raw-headers (plist-get request :headers))
+         (headers (http-server--structure-headers proc raw-headers))
+         (host-failure (http-server--check-host proc headers)))
+    (cond
+     ((not method) '(Bad-Request . "Unknown method"))
+     ((not target) '(Bad-Request . "Request target not in origin-form"))
+     (host-failure)
+     (t `( :method ,method
+           :path ,(car target)
+           :query ,(cdr target)
+           :headers ,headers
+           :body ,(plist-get request :body)
+           :connection ,proc)))))
+
+(defun http-server--structure-headers (proc headers)
+  "Convert the names of known headers in the alist HEADERS to symbols.
+
+Unknown headers might be interned, kept or dropped, depending on the
+:unknown-headers of PROC."
+  (let ((known-headers (process-get proc :known-headers))
+        (unknown-headers (process-get proc :unknown-headers)))
+    (cl-loop for (name . value) in headers
+             for key = (or (gethash (downcase name) known-headers)
+                           (funcall unknown-headers name))
+             when key collect (cons key value))))
+
+(defconst http-server--host-regexp
+  (rx string-start
+      (group-n 1 (or (seq ?\[ (one-or-more (not ?\])) ?\])
+                     (zero-or-more (not ?:))))
+      (optional ?: (zero-or-more digit))
+      string-end)
+  "Regexp matching a Host header value, with the host in group 1.
+
+The host is a reg-name, an IPv4 address or an IPv6 literal in brackets,
+followed by an optional port, see Section 7.2 of RFC 9110.")
+
+(defun http-server--check-host (proc headers)
+  "Return nil if HEADERS name a host that PROC allows.
+
+Otherwise return a failure (STATUS . CONTEXT) for the response.  HEADERS
+is the alist of structured headers of the request.  RFC 9112 Section 3.2
+requires exactly one Host header."
+  (let ((hosts (cl-loop for (name . value) in headers
+                        when (eq name 'Host) collect value))
+        (allowed (process-get proc :allowed-hosts)))
+    (cond
+     ((not (length= hosts 1))
+      '(Bad-Request . "Not exactly one Host header"))
+     ((or (eq allowed t)
+          (and (string-match http-server--host-regexp (car hosts))
+               (member (downcase (match-string 1 (car hosts))) allowed)))
+      nil)
+     (t `(Misdirected-Request . ,(format "Host %s not allowed" (car hosts)))))))
 
 (defun http-server--split-origin-form-target (target)
   "Split an HTTP request TARGET in origin-form into path and query.

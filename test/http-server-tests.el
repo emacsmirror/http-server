@@ -645,7 +645,7 @@ xyz\r
       (with-request-errors-ignored
         (with-raw-connection conn server
           (should (string-prefix-p "HTTP/1.1 400"
-                                   (raw-response conn "GET /%FF HTTP/1.1\r\nHost: x\r\n\r\n"))))))))
+                                   (raw-response conn "GET /%FF HTTP/1.1\r\nHost: localhost\r\n\r\n"))))))))
 
 (ert-deftest http-server-accepts-extra-headers ()
   "Check that the server passes extra headers to the :on-request handler."
@@ -740,11 +740,11 @@ xyz\r
                        :log-level 'trace)
     (with-raw-connection conn server
       (dolist (status '("100" "204" "304"))
-        (let ((response (raw-response conn (format "GET /%s HTTP/1.1\r\nHost: x\r\n\r\n" status))))
+        (let ((response (raw-response conn (format "GET /%s HTTP/1.1\r\nHost: localhost\r\n\r\n" status))))
           (should (string-prefix-p (concat "HTTP/1.1 " status " ") response))
           (should-not (raw-header response "Content-Length"))))
       ;; Other responses without a body still announce the empty body
-      (should (equal (raw-header (raw-response conn "GET /200 HTTP/1.1\r\nHost: x\r\n\r\n")
+      (should (equal (raw-header (raw-response conn "GET /200 HTTP/1.1\r\nHost: localhost\r\n\r\n")
                                  "Content-Length")
                      '("0"))))))
 
@@ -763,12 +763,12 @@ xyz\r
     (with-request-errors-ignored
       (with-raw-connection conn server
         (should (string-prefix-p "HTTP/1.1 204 "
-                                 (raw-response conn "GET /none HTTP/1.1\r\nHost: x\r\n\r\n")))
+                                 (raw-response conn "GET /none HTTP/1.1\r\nHost: localhost\r\n\r\n")))
         ;; Any body is an error, even an empty one
         (dolist (path '("/string" "/function"))
           (should (string-prefix-p
                    "HTTP/1.1 500 "
-                   (raw-response conn (format "GET %s HTTP/1.1\r\nHost: x\r\n\r\n" path)))))))))
+                   (raw-response conn (format "GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path)))))))))
 
 (ert-deftest http-server-receives-chunked-body-in-pieces ()
   (with-server server (http-server-start
@@ -776,7 +776,7 @@ xyz\r
                                      `(:status OK :body ,(plist-get request :body)))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (process-send-string conn "POST / HTTP/1.1\r\nHost: x\r\nTransfer-Encoding: chunked\r\n\r\n")
+      (process-send-string conn "POST / HTTP/1.1\r\nHost: localhost\r\nTransfer-Encoding: chunked\r\n\r\n")
       (should (equal (raw-received conn) ""))
       (process-send-string conn "5\r\nhello\r\n")
       (should (equal (raw-received conn) ""))
@@ -791,12 +791,12 @@ xyz\r
                                      `(:status OK :body ,(plist-get request :path)))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (let ((first (raw-response conn "GET /first HTTP/1.1\r\nHost: x\r\n\r\n")))
+      (let ((first (raw-response conn "GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n")))
         (should (string-suffix-p "\r\n\r\n/first" first))
         (should-not (raw-header first "Connection")))
       (should-not (raw-closed-p conn))
       (should (string-suffix-p "\r\n\r\n/second"
-                               (raw-response conn "GET /second HTTP/1.1\r\nHost: x\r\n\r\n")))
+                               (raw-response conn "GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n")))
       (should-not (raw-closed-p conn)))))
 
 (ert-deftest http-server-numbers-requests-per-connection ()
@@ -808,10 +808,10 @@ xyz\r
                                        '(:status OK))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))
+        (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))
       (with-raw-connection conn server
-        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))
+        (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
     (should (equal (nreverse ids) '(1 2 1)))))
 
 (ert-deftest http-server-keeps-connection-alive-for-async-handlers ()
@@ -821,8 +821,8 @@ xyz\r
                                                   `(:status OK :body ,(plist-get request :path))))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (should (string-suffix-p "/first" (raw-response conn "GET /first HTTP/1.1\r\nHost: x\r\n\r\n")))
-      (should (string-suffix-p "/second" (raw-response conn "GET /second HTTP/1.1\r\nHost: x\r\n\r\n")))
+      (should (string-suffix-p "/first" (raw-response conn "GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+      (should (string-suffix-p "/second" (raw-response conn "GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n")))
       (should-not (raw-closed-p conn)))))
 
 (ert-deftest http-server-keeps-connection-alive-after-chunked-body ()
@@ -835,9 +835,9 @@ xyz\r
                        :log-level 'trace)
     (with-raw-connection conn server
       (should (string-suffix-p "1\r\na\r\n1\r\nb\r\n0\r\n\r\n"
-                               (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))
+                               (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
       (should-not (raw-closed-p conn))
-      (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))))
+      (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))))
 
 (ert-deftest http-server-closes-connection-on-request-connection-close ()
   (with-server server (http-server-start :on-request (lambda (_request) '(:status OK))
@@ -845,7 +845,7 @@ xyz\r
     (dolist (connection '("close" "keep-alive, Close"))
       (with-raw-connection conn server
         (let ((response (raw-response
-                         conn (format "GET / HTTP/1.1\r\nHost: x\r\nConnection: %s\r\n\r\n"
+                         conn (format "GET / HTTP/1.1\r\nHost: localhost\r\nConnection: %s\r\n\r\n"
                                       connection))))
           (should (equal (raw-header response "Connection") '("close"))))
         (should (raw-closed-p conn))))))
@@ -856,7 +856,7 @@ xyz\r
                                      '(:status OK :headers ((Connection . "close"))))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))
+      (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
         (should (equal (raw-header response "Connection") '("close"))))
       (should (raw-closed-p conn)))))
 
@@ -864,9 +864,9 @@ xyz\r
   (with-server server (http-server-start :on-request (lambda (_request) '(:status OK))
                                          :log-level 'trace)
     (dolist (request '(;; Parsing fails
-                       "GET / HTTP/1.1\r\nHost: x\r\nContent-Length: x\r\n\r\n"
+                       "GET / HTTP/1.1\r\nHost: localhost\r\nContent-Length: x\r\n\r\n"
                        ;; Structuring fails
-                       "GET http://x/ HTTP/1.1\r\nHost: x\r\n\r\n"))
+                       "GET http://x/ HTTP/1.1\r\nHost: localhost\r\n\r\n"))
       (with-raw-connection conn server
         (let ((response (raw-response conn request)))
           (should (string-prefix-p "HTTP/1.1 400" response))
@@ -878,12 +878,12 @@ xyz\r
                                          :log-level 'trace)
     (with-request-errors-ignored
       (with-raw-connection conn server
-        (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))
+        (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
           (should (string-prefix-p "HTTP/1.1 500" response))
           (should-not (raw-header response "Connection")))
         (should-not (raw-closed-p conn))
         (should (string-prefix-p "HTTP/1.1 500"
-                                 (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))))))
+                                 (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))))))
 
 (ert-deftest http-server-keeps-connection-alive-after-invalid-async-response ()
   "An error in SEND-RESPONSE inside of the request filter is handled once."
@@ -893,7 +893,7 @@ xyz\r
                        :log-level 'trace)
     (with-request-errors-ignored
       (with-raw-connection conn server
-        (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")))
+        (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
           (should (string-prefix-p "HTTP/1.1 500" response))
           (should-not (raw-header response "Connection")))
         (should-not (raw-closed-p conn))))))
@@ -908,7 +908,7 @@ xyz\r
                        :log-level 'trace)
     (with-request-errors-ignored
       (with-raw-connection conn server
-        (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (should (raw-closed-p conn))
         ;; No error response must be injected into the chunked body
         (should (string-suffix-p "\r\n\r\n1\r\na\r\n"
@@ -928,10 +928,10 @@ xyz\r
         (with-raw-connection idle server
           (with-raw-connection pending server
             (with-raw-connection other other-server
-              (raw-response idle "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
-              (process-send-string pending "GET /pending HTTP/1.1\r\nHost: x\r\n\r\n")
+              (raw-response idle "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+              (process-send-string pending "GET /pending HTTP/1.1\r\nHost: localhost\r\n\r\n")
               (wait-for send-response)
-              (raw-response other "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+              (raw-response other "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
               (http-server-stop server)
               (should (raw-closed-p idle))
               (should (raw-closed-p pending))
@@ -945,8 +945,8 @@ xyz\r
                                      `(:status OK :body ,(plist-get request :path)))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (process-send-string conn (concat "GET /a HTTP/1.1\r\nHost: x\r\n\r\n"
-                                        "GET /b HTTP/1.1\r\nHost: x\r\n\r\n"))
+      (process-send-string conn (concat "GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                                        "GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n"))
       (should (string-suffix-p "\r\n\r\n/a" (raw-read-response conn)))
       (should (string-suffix-p "\r\n\r\n/b" (raw-read-response conn))))))
 
@@ -959,9 +959,9 @@ xyz\r
                                          (funcall send-response '(:status OK :body "/b"))))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (process-send-string conn "GET /a HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for send-a)
-        (process-send-string conn "GET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (should (equal (raw-received conn) ""))
         (funcall send-a '(:status OK :body "/a"))
         (should (string-suffix-p "\r\n\r\n/a" (raw-read-response conn)))
@@ -974,7 +974,7 @@ xyz\r
                                        (setq send-a send-response))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (process-send-string conn "GET /a HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for send-a)
         (process-send-string conn "GARBAGE\r\n\r\n")
         (should (equal (raw-received conn) ""))
@@ -997,9 +997,9 @@ xyz\r
                                          '(:status OK :body "/b")))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (process-send-string conn "GET /a HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for send-chunk-a)
-        (process-send-string conn "GET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (should (string-suffix-p "\r\n\r\n1\r\na\r\n" (raw-received conn)))
         (funcall send-chunk-a "z")
         (should (string-suffix-p "1\r\na\r\n1\r\nz\r\n0\r\n\r\n" (raw-read-response conn)))
@@ -1019,8 +1019,8 @@ xyz\r
                          :log-level 'trace)
       (with-raw-connection conn server
         (should (string-suffix-p "\r\n\r\n/a"
-                                 (raw-response conn "GET /a HTTP/1.1\r\nHost: x\r\n\r\n")))
-        (process-send-string conn "GET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+                                 (raw-response conn "GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+        (process-send-string conn "GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for send-b)
         (should (equal (cadr (should-error (funcall send-a '(:status OK :body "stale"))
                                            :type 'http-server-error))
@@ -1043,8 +1043,8 @@ xyz\r
                          :log-level 'trace)
       (with-raw-connection conn server
         (should (string-suffix-p "1\r\na\r\n0\r\n\r\n"
-                                 (raw-response conn "GET /a HTTP/1.1\r\nHost: x\r\n\r\n")))
-        (process-send-string conn "GET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+                                 (raw-response conn "GET /a HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+        (process-send-string conn "GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for send-b)
         (should (string-prefix-p "Cannot send-chunk to request 1 while handling request 2."
                                  (cadr (should-error (funcall send-chunk-a "stale")
@@ -1064,7 +1064,7 @@ xyz\r
                                                    (funcall send "a"))))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (let ((err (should-error (funcall send-chunk "stale") :type 'http-server-error)))
           (should (eq (car err) 'http-server-error))
           (should (string-match-p "Pass :keep-open t" (cadr err))))))))
@@ -1082,7 +1082,7 @@ xyz\r
                                                    (setq send-chunk send))))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for send-chunk))
       (wait-for (not (process-live-p connection)))
       (should (string-match-p "\\`Client .*:[0-9]+ disconnected\\'"
@@ -1128,7 +1128,7 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
                                  (funcall send-response
                                           `(:status OK :body ,(lambda (send) (funcall send "a" :keep-open t)))))
     (with-raw-connection conn server
-      (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (wait-for (plist-get state :requests))
       (delete-process conn)
       (wait-for (plist-get state :aborts))
@@ -1138,7 +1138,7 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
   "Stopping the server aborts pending requests with reason server."
   (with-pending-request-server state server nil
     (with-raw-connection conn server
-      (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (wait-for (plist-get state :requests))
       (http-server-stop server)
       (should (equal (plist-get state :aborts) '(server))))))
@@ -1161,7 +1161,7 @@ They run in order of registration, even if one of them fails."
                                         (lambda (reason) (push (list 'third reason) calls))))
                          :log-level 'trace)
       (with-raw-connection conn server
-        (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+        (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (wait-for registered)
         (delete-process conn)
         (wait-for (length= calls 2))
@@ -1173,7 +1173,7 @@ They run in order of registration, even if one of them fails."
   (with-pending-request-server state server
                                (lambda (_request send-response) (funcall send-response '(:status OK)))
     (with-raw-connection conn server
-      (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (let ((connection (plist-get (car (plist-get state :requests)) :connection)))
         (delete-process conn)
         (wait-for (not (process-live-p connection))))
@@ -1187,8 +1187,8 @@ They run in order of registration, even if one of them fails."
                                  (when (equal (plist-get request :path) "/first")
                                    (funcall send-response '(:status OK))))
     (with-raw-connection conn server
-      (raw-response conn "GET /first HTTP/1.1\r\nHost: x\r\n\r\n")
-      (process-send-string conn "GET /second HTTP/1.1\r\nHost: x\r\n\r\n")
+      (raw-response conn "GET /first HTTP/1.1\r\nHost: localhost\r\n\r\n")
+      (process-send-string conn "GET /second HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (wait-for (length= (plist-get state :requests) 2))
       (let ((first (cadr (plist-get state :requests))))
         (should (string-match-p
@@ -1200,7 +1200,7 @@ They run in order of registration, even if one of them fails."
   "Registering on an already closed connection calls the function from a timer."
   (with-pending-request-server state server nil
     (with-raw-connection conn server
-      (process-send-string conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (wait-for (plist-get state :requests)))
     (let ((request (car (plist-get state :requests)))
           (reasons nil))
@@ -1271,7 +1271,7 @@ They run in order of registration, even if one of them fails."
         (with-raw-connection conn server
           (dolist (path (mapcar #'car responses))
             (let ((response (raw-response
-                             conn (format "GET %s HTTP/1.1\r\nHost: x\r\n\r\n" path))))
+                             conn (format "GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path))))
               (should (string-prefix-p "HTTP/1.1 500 " response))
               (should-not (string-match-p "evil" response)))))))))
 
@@ -1281,7 +1281,7 @@ They run in order of registration, even if one of them fails."
                        :log-level 'trace)
     (with-raw-connection conn server
       (should (string-prefix-p "HTTP/1.1 299\r\n"
-                               (raw-response conn "GET / HTTP/1.1\r\nHost: x\r\n\r\n"))))))
+                               (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))))))
 
 (ert-deftest http-server-accepts-valid-headers-and-status ()
   (with-server server (http-server-start
@@ -1292,6 +1292,57 @@ They run in order of registration, even if one of them fails."
     (should (respond-with (plz-server 'get server "/")
                           :status 418
                           :headers '((X-Custom . "a b\tc"))))))
+
+;; Binding to loopback only stops other machines but not DNS rebinding,
+;; where a web page makes the browser send requests to the server under
+;; an attacker's host name.
+
+(ert-deftest http-server-binds-to-loopback-by-default ()
+  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
+    (should (equal (process-contact server :host) "127.0.0.1"))))
+
+(ert-deftest http-server-rejects-unknown-hosts ()
+  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
+    (dolist (host '("evil.example" "evil.example:80" "127.0.0.1.evil.example"
+                    "localhost.evil.example" ""))
+      (with-raw-connection conn server
+        (should (string-prefix-p
+                 "HTTP/1.1 421 "
+                 (raw-response conn (format "GET / HTTP/1.1\r\nHost: %s\r\n\r\n" host))))
+        (should (raw-closed-p conn))))))
+
+(ert-deftest http-server-requires-host-header ()
+  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
+    (with-raw-connection conn server
+      (should (string-prefix-p "HTTP/1.1 400 "
+                               (raw-response conn "GET / HTTP/1.1\r\n\r\n"))))))
+
+(ert-deftest http-server-accepts-loopback-hosts ()
+  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
+    (dolist (host '("localhost" "localhost:" "LOCALHOST:8080" "127.0.0.1" "127.0.0.1:1"
+                    "[::1]" "[::1]:80"))
+      (with-raw-connection conn server
+        (should (string-prefix-p
+                 "HTTP/1.1 200 "
+                 (raw-response conn (format "GET / HTTP/1.1\r\nHost: %s\r\n\r\n" host))))))))
+
+(ert-deftest http-server-allowed-hosts ()
+  (with-server server (http-server-start :allowed-hosts '("app.example")
+                                         :on-request (lambda (_) '(:status OK)))
+    (with-raw-connection conn server
+      (should (string-prefix-p
+               "HTTP/1.1 200 "
+               (raw-response conn "GET / HTTP/1.1\r\nHost: APP.example:81\r\n\r\n"))))
+    (with-raw-connection conn server
+      (should (string-prefix-p
+               "HTTP/1.1 421 "
+               (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))))
+  (with-server server (http-server-start :allowed-hosts t
+                                         :on-request (lambda (_) '(:status OK)))
+    (with-raw-connection conn server
+      (should (string-prefix-p
+               "HTTP/1.1 200 "
+               (raw-response conn "GET / HTTP/1.1\r\nHost: anything\r\n\r\n"))))))
 
 ;;; HEAD requests
 
@@ -1307,21 +1358,21 @@ They run in order of registration, even if one of them fails."
                        :log-level 'trace)
     (with-raw-connection conn server
       (dolist (path '("/string" "/function"))
-        (process-send-string conn (format "HEAD %s HTTP/1.1\r\nHost: x\r\n\r\n" path))
+        (process-send-string conn (format "HEAD %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path))
         (let ((received (raw-received conn)))
           (should (string-prefix-p "HTTP/1.1 404 " received))
           (should (string-suffix-p "\r\n\r\n" received)))
         (with-current-buffer (process-buffer conn) (erase-buffer)))
       ;; The connection is still in sync
       (should (string-suffix-p "next"
-                               (raw-response conn "GET /next HTTP/1.1\r\nHost: x\r\n\r\n"))))))
+                               (raw-response conn "GET /next HTTP/1.1\r\nHost: localhost\r\n\r\n"))))))
 
 (ert-deftest http-server-head-response-keeps-content-length ()
   (with-server server (http-server-start
                        :on-request (lambda (_request) '(:status OK :body "hello"))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (process-send-string conn "HEAD / HTTP/1.1\r\nHost: x\r\n\r\n")
+      (process-send-string conn "HEAD / HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (let ((received (raw-received conn)))
         (should (equal (raw-header received "Content-Length") '("5")))
         (should (string-suffix-p "\r\n\r\n" received))))))
