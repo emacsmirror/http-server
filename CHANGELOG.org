@@ -17,7 +17,11 @@ If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ inst
 ~http-server-decode-path~ decodes a path into a list of segments and ~http-server-decode-query~ decodes a query into an alist of query parameters. Both signal the new error ~http-server-bad-request~ for invalid UTF-8.
 *** 400 Bad Request for ~http-server-bad-request~
 If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronously, the server responds with =400 Bad Request= instead of =500 Internal Server Error=.
+*** ~:server-name~ parameter for ~http-server-start~
+~:server-name~ sets the host name or IP address in the URLs of ~http-server-url~, for example a DNS name for a server on =0.0.0.0=. It defaults to ~:host~ or, for symbolic hosts and addresses of all interfaces, to the loopback address.
 ** Fixed
+*** Reachable URLs from ~http-server-url~
+For servers bound to all interfaces, such as ~"0.0.0.0"~, ~http-server-url~ now returns a URL with the loopback address unless ~:server-name~ is given. IPv6 addresses are enclosed in brackets and symbolic hosts such as ~'local~ give their address instead of =http://local:PORT=. Characters that are not allowed in a URL, such as spaces, are percent-encoded in PATH.
 *** UTF-8 in WebSocket text messages
 Text messages and close reasons with invalid UTF-8 now fail the connection with close code 1007, as RFC 6455 §8.1 requires instead of getting passed to ~:on-message~ as raw bytes. CR and CRLF line breaks in text messages are no longer converted to LF.
 *** No Content-Length in 1xx, 204 and 304 responses

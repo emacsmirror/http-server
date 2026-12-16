@@ -61,7 +61,7 @@ Stop it with:
   (http-server-stop my-server)
 #+end_src
 
-- Function: http-server-start &key name host port allowed-hosts on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-headers ::
+- Function: http-server-start &key name host port allowed-hosts server-name on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-headers ::
 
   Start and return an HTTP server.
 
@@ -70,6 +70,8 @@ Stop it with:
   HOST and PORT specify the network address to bind to. HOST defaults to the loopback address ~"127.0.0.1"~, so only local programs can connect. Pass ~"0.0.0.0"~ to bind to all interfaces. The default of ~t~ for PORT chooses any free port. Use ~http-server-url~ to discover the URL of the server when using a random port.
 
   ALLOWED-HOSTS is a list of case-insensitive host names to accept requests to, i.e. which values are allowed for the =Host= header, to prevent DNS rebinding attacks. Other requests get =421 Misdirected Request=. The default allows ~localhost~, ~127.0.0.1~, ~[::1]~ and HOST. Set it to ~t~ to accept any =Host= value.
+
+  SERVER-NAME is the canonical DNS name or IP address of the server, for example a DNS name of the machine when HOST is ~"0.0.0.0"~. It defaults to HOST, except for symbolic HOST values such as ~'local~ and addresses of all interfaces such as ~"0.0.0.0"~, for which it defaults to the loopback address.
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 
@@ -749,11 +751,12 @@ An example log at ~trace~ level could, for example, look like
 
 - Function: http-server-url server &optional path &key protocol ::
 
-  Generate a URL for PATH on SERVER using PROTOCOL. PATH defaults to ~"/"~. PROTOCOL defaults to ~"http"~. This is useful when the server was started with ~:port t~ and you need to discover the assigned port.
+  Return the URL of PATH on SERVER with PROTOCOL. Its host is the SERVER-NAME given to ~http-server-start~. PATH defaults to ~"/"~ and may include a query. Characters not allowed in a URL, such as spaces and non-ASCII characters, are percent-encoded, while existing percent-encodings are kept. PROTOCOL defaults to ~"http"~. The port is left out if it is the default port of PROTOCOL, such as 443 for ~"https"~.
 
   #+begin_src emacs-lisp
-    (http-server-url my-server)        ;=> "http://127.0.0.1:54321/"
-    (http-server-url my-server "/api") ;=> "http://127.0.0.1:54321/api"
+    (http-server-url my-server)                     ;=> "http://127.0.0.1:54321/"
+    (http-server-url my-server "/api?q=ä")          ;=> "http://127.0.0.1:54321/api?q=%C3%A4"
+    (http-server-url my-server "/ws" :protocol "ws") ;=> "ws://127.0.0.1:54321/ws"
   #+end_src
 
 * HTTP Feature Summary

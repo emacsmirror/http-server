@@ -1309,6 +1309,48 @@ They run in order of registration, even if one of them fails."
   (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
     (should (equal (process-contact server :host) "127.0.0.1"))))
 
+;;; Server URL
+
+(defun ipv6-available-p ()
+  "Return non-nil if a server can listen on the IPv6 loopback address."
+  (ignore-errors
+    (delete-process (make-network-process :name "ipv6-probe" :server t
+                                          :host "::1" :service t))
+    t))
+
+(ert-deftest http-server-url-names-a-reachable-host ()
+  (pcase-dolist (`(,host . ,url-host) '(("127.0.0.1" . "127.0.0.1")
+                                        (local . "127.0.0.1")
+                                        ("0.0.0.0" . "127.0.0.1")
+                                        ("localhost" . "localhost")))
+    (with-server server (http-server-start :host host :log-buffer nil)
+      (should (equal (http-server-url server)
+                     (format "http://%s:%d/" url-host (process-contact server :service)))))))
+
+(ert-deftest http-server-url-names-a-reachable-ipv6-host ()
+  (skip-unless (ipv6-available-p))
+  (dolist (host '("::" "::1"))
+    (with-server server (http-server-start :host host :log-buffer nil)
+      (should (equal (http-server-url server)
+                     (format "http://[::1]:%d/" (process-contact server :service)))))))
+
+(ert-deftest http-server-url-encodes-path ()
+  (with-server server (http-server-start :log-buffer nil)
+    (should (equal (http-server-url server "/a b/%41?x=é&y=1" :protocol "ws")
+                   (format "ws://127.0.0.1:%d/a%%20b/%%41?x=%%C3%%A9&y=1"
+                           (process-contact server :service))))
+    (should (equal (http-server-url server "api")
+                   (format "http://127.0.0.1:%d/api" (process-contact server :service))))))
+
+(ert-deftest http-server-url-names-server-name ()
+  (with-server server (http-server-start :host "0.0.0.0" :server-name "myhost.lan"
+                                         :log-buffer nil)
+    (should (equal (http-server-url server)
+                   (format "http://myhost.lan:%d/" (process-contact server :service)))))
+  (with-server server (http-server-start :server-name "::1" :log-buffer nil)
+    (should (equal (http-server-url server)
+                   (format "http://[::1]:%d/" (process-contact server :service))))))
+
 (ert-deftest http-server-rejects-unknown-hosts ()
   (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
     (dolist (host '("evil.example" "evil.example:80" "127.0.0.1.evil.example"

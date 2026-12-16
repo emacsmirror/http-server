@@ -239,6 +239,7 @@ Useful for logging of long messages and binary blobs."
     (&key (name "http-server")
           (host "127.0.0.1")
           (port t)
+          server-name
           allowed-hosts
           on-request
           on-upgrade
@@ -264,6 +265,11 @@ requests to, i.e. which values are allowed for the Host header, to
 prevent DNS rebinding attacks.  Other requests get 421 Misdirected
 Request.  The default allows localhost, 127.0.0.1, [::1] and HOST.  Set
 to t to accept any Host value.
+
+SERVER-NAME is the canonical DNS name or IP address of the server, for
+example a DNS name of the machine when HOST is \"0.0.0.0\".  It defaults
+to HOST, except for symbolic HOST values and addresses of all
+interfaces, for which it defaults to the loopback address.
 
 ON-REQUEST is a synchronous or asynchronous request handler.  If
 ON-REQUEST takes a single argument, it is called as (funcall ON-REQUEST
@@ -355,6 +361,7 @@ their original name as a symbol or #\\='identity to keep them as
 strings."
   (unless (or (null log-level) (memq log-level http-server-log-levels))
     (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
+  (cl-check-type server-name (or null string))
   (let* ((known-methods
           (let ((h (make-hash-table :test 'equal
                                     :size (+ (length http-server-methods)
@@ -416,7 +423,11 @@ strings."
                             :log-level ,log-level
                             :default-status ,default-status
                             :kill-log-buffer ,kill-log-buffer
-                            :kill-connection-buffers ,kill-connection-buffers))))
+                            :kill-connection-buffers ,kill-connection-buffers)))
+         (server-name (or server-name
+                          (http-server--default-server-name
+                           host (process-contact server :local)))))
+    (process-put server :server-name server-name)
     (when (and (not log-buffer) (not log-buffer-given))
       ;; Generate a log-buffer if it was not explicitly set to nil
       (setq log-buffer (generate-new-buffer (format "*%s*" name)))
@@ -430,6 +441,26 @@ strings."
       (process-put server :log-buffer log-buffer)
       (http-server--log server (info "Server started")))
     server))
+
+(defun http-server--default-server-name (host local)
+  "Return the default server name for a server on HOST bound to LOCAL.
+
+LOCAL is the bound address as returned by `process-contact'."
+  (cond
+   ;; Addresses of all interfaces such as 0.0.0.0
+   ((seq-every-p #'zerop (seq-subseq local 0 -1))
+    (if (length= local 5) "127.0.0.1" "::1"))
+   ((stringp host) host)
+   ;; A symbolic host such as 'local
+   (t (format-network-address local t))))
+
+(defun http-server--uri-host (name)
+  "Return host NAME as the host of a URI, i.e. IPv6 addresses in brackets.
+
+See Section 3.2.2 of RFC 3986."
+  (if (and (string-search ":" name) (not (string-prefix-p "[" name)))
+      (format "[%s]" name)
+    name))
 
 (cl-defun http-server-stop (server)
   "Stop SERVER: Close the network socket, all connections and delete buffers."
@@ -1342,10 +1373,11 @@ Signal `http-server-bad-request' if a name or value is not valid UTF-8."
             (split-string (or query "") "&" t))))
 
 (cl-defun http-server-url (server &optional (path "/") &key (protocol "http"))
-  "Generate a URL for PATH on SERVER using PROTOCOL."
-  (let ((host (process-contact server :host))
-        (port (process-contact server :service)))
-    (format "%s://%s:%s%s" protocol host port path)))
+  "Return the URL of PATH on SERVER with PROTOCOL."
+  (let ((host (http-server--uri-host (process-get server :server-name)))
+        (port (process-contact server :service))
+        (path (if (string-prefix-p "/" path) path (concat "/" path))))
+    (url-encode-url (format "%s://%s:%d%s" protocol host port path))))
 
 (defun http-server-log-buffer (server)
   "Return the log buffer of SERVER."
