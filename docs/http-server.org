@@ -202,7 +202,7 @@ http-server automatically adds =Date= with the current UTC timestamp (unless you
 
 Sending a multibyte string signals an ~http-server-error~.
 
-When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. ~SEND-CHUNK~ sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)~ where ~CHUNK~ is a unibyte string. If ~:keep-open~ is t, the response stays open for more chunks. If ~:keep-open~ is nil or omitted, the response is finalized. For example:
+When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. SEND-CHUNK sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)~ where CHUNK is a unibyte string. If ~:keep-open~ is ~t~, the response stays open for more chunks. If ~:keep-open~ is ~nil~ or omitted, the response is finalized. For example:
 
 #+begin_src emacs-lisp
   (list :status 'OK

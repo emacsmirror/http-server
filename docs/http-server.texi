@@ -291,7 +291,7 @@ http-server automatically adds @samp{Date} with the current UTC timestamp (unles
 
 Sending a multibyte string signals an @code{http-server-error}.
 
-When @code{:body} is a function@comma{} the response is sent with @samp{Transfer-Encoding: chunked}. The function is called as @code{(funcall BODY SEND-CHUNK)}. @code{SEND-CHUNK} sends one chunk and is called as @code{(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)} where @code{CHUNK} is a unibyte string. If @code{:keep-open} is t@comma{} the response stays open for more chunks. If @code{:keep-open} is nil or omitted@comma{} the response is finalized. For example:
+When @code{:body} is a function@comma{} the response is sent with @samp{Transfer-Encoding: chunked}. The function is called as @code{(funcall BODY SEND-CHUNK)}. SEND-CHUNK sends one chunk and is called as @code{(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)} where CHUNK is a unibyte string. If @code{:keep-open} is @code{t}@comma{} the response stays open for more chunks. If @code{:keep-open} is @code{nil} or omitted@comma{} the response is finalized. For example:
 
 @lisp
 (list :status 'OK

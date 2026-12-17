@@ -17,11 +17,11 @@ Conceptually, http-server is similar to Rust's [[https://hyper.rs/][hyper]] or N
 - and offers introspection through logging at configurable log levels.
 However, http-server is also defined by what it does not do. It does not decode the request body. Instead, it gives you the unibyte string as it arrived in the request. Similarly, it passes on the path and query as raw, percent-encoded strings. Decoding any of these by default would require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
 
-The entry point of this package is ~(http-server-start :on-request REQUEST-HANDLER ...)~, which starts a server socket and begins handing over requests to your request handler immediately. Both *synchronous and asynchronous request handlers* are supported. Beyond this, there is only ~(http-server-stop SERVER)~ to shut down a server and a few utilities to inspect the server and decode the path and query of a request. For more details, check out the examples below and read the [[docs/http-server.org][manual online]] or in Emacs with ~M-x info-display-manual RET http-server RET~.
+The entry point of this package is ~(http-server-start :on-request REQUEST-HANDLER ...)~, which starts a server socket and begins handing over requests to your request handler immediately. Both *synchronous and asynchronous request handlers* are supported. Beyond this, there is only ~(http-server-stop SERVER)~ to shut down a server and a few utilities to inspect the server and decode the path and query of a request. For more details, check out the examples below and read the [[docs/http-server.org][manual online]] or in Emacs with =M-x info-display-manual RET http-server RET=.
 
 * Examples
 
-The following examples showcase various functionalities of http-server and http-server-ws. For more details, read the [[docs/http-server.org][manual online]] or in Emacs with ~M-x info-display-manual RET http-server RET~.
+The following examples showcase various functionalities of http-server and http-server-ws. For more details, read the [[docs/http-server.org][manual online]] or in Emacs with =M-x info-display-manual RET http-server RET=.
 
 ** Directory serving
 
@@ -143,7 +143,7 @@ A form that sends post requests to execute commands and display their outputs.
 
 ** Chat with M-x doctor via WebSocket
 
-A minimal website that allows one to chat with ~M-x doctor~ over a WebSocket.
+A minimal website that allows one to chat with =M-x doctor= over a WebSocket.
 
 #+caption: Demo chat with M-x doctor
 [[./images/doctor.webp]]
@@ -320,12 +320,12 @@ Supported:
 - Request bodies: fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked).
 - Response bodies: fixed-length (string) and chunked (streaming function).
 - Synchronous and asynchronous request handlers.
-- Request targets in origin-form (~/path?query~).
+- Request targets in origin-form (=/path?query=).
 - WebSocket upgrade (RFC 6455): opening handshake, text and binary messages, fragmentation reassembly, ping/pong, clean and abnormal close handshake.
 
 Not supported:
 
-- The CONNECT, OPTIONS and TRACE methods. The server responds with ~501 Not Implemented~.
+- The CONNECT, OPTIONS and TRACE methods. The server responds with =501 Not Implemented=.
 - Request targets in absolute-form, authority-form or asterisk-form, as these are only relevant for proxy servers and the unsupported methods above.
 - Header field values outside the visible ASCII range, since non-ASCII header values are an HTTP/1.0 compatibility feature.
 - WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are silently ignored.
@@ -350,7 +350,7 @@ Plists with symbol/keyword keys are fast and compared to ~cl-defstruct~, they ar
 
 ** Raw queries and bodies
 
-While the query part of URLs almost always follows the ~key=value~ scheme, this is not enforced by any HTTP specification that I know of. Therefore, parsing and thus relying on such a structure would restrict the applicability of http-server unnecessarily. Similarly, when a message body should be en- or decoded and with which coding system is not always clear. While reliable heuristics exist, these belong in a different package, maybe built on top of http-server, as http-server focuses on the part of request decoding and response encoding that is absolutely always correct.
+While the query part of URLs almost always follows the =key=value= scheme, this is not enforced by any HTTP specification that I know of. Therefore, parsing and thus relying on such a structure would restrict the applicability of http-server unnecessarily. Similarly, when a message body should be en- or decoded and with which coding system is not always clear. While reliable heuristics exist, these belong in a different package, maybe built on top of http-server, as http-server focuses on the part of request decoding and response encoding that is absolutely always correct.
 
 ** No global state
 
