@@ -5,7 +5,7 @@
 ;; URL: https://codeberg.org/martenlienen/http-server.el
 ;; Keywords: comm
 ;; Version: 0.2.0
-;; Package-Requires: ((emacs "30.1") (cond-star "1.0"))
+;; Package-Requires: ((emacs "30.1") (cond-star "1.1"))
 
 ;;; License
 
@@ -727,39 +727,42 @@ until the current one has been processed."
 
            ;; Structuring succeeded
            (request
-            (let ((request-id (http-server--begin-response
-                               proc request (http-server--connection-close-p
-                                             (plist-get request :headers)))))
-              ;; Any request could be an Upgrade request, so check that first
-              (if-let* ((on-upgrade (process-get proc :on-upgrade))
-                        ((alist-get 'Upgrade (plist-get request :headers))))
-                  (funcall on-upgrade proc request
-                           (lambda (response)
-                             (http-server--send-response
-                              proc request-id response
-                              :upgrade (pcase (plist-get response :status)
-                                         (101 t)
-                                         ('Switching-Protocols t)
-                                         ((and (pred stringp)
-                                               (pred (string-prefix-p "101 "))) t)))))
-                (if (memq (plist-get request :method) '(TRACE OPTIONS CONNECT))
-                    ;; Reject methods for proxies and exotic use-cases
-                    (http-server--send-response proc request-id '(:status Not-Implemented))
-                  (if-let* ((on-request (process-get proc :on-request)))
-                      (pcase (func-arity on-request)
-                        (`(1 . 1)
+            (cond*
+             ((bind* (request-id (http-server--begin-response
+                                  proc request (http-server--connection-close-p
+                                                (plist-get request :headers))))
+                     (on-upgrade (process-get proc :on-upgrade))
+                     (on-request (process-get proc :on-request))))
+             ;; Any request could be an Upgrade request, so check that first
+             ((and on-upgrade (alist-get 'Upgrade (plist-get request :headers)))
+              (funcall on-upgrade proc request
+                       (lambda (response)
                          (http-server--send-response
-                          proc request-id (funcall on-request request)))
-                        (`(2 . 2)
-                         (funcall on-request
-                                  request
-                                  (lambda (response)
-                                    (http-server--send-response proc request-id response))))
-                        (arity
-                         (signal 'http-server-error
-                                 `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
-                                   "but accepts " ,arity))))
-                    (http-server--send-response proc request-id '(:status Not-Found)))))))))))))
+                          proc request-id response
+                          :upgrade (pcase (plist-get response :status)
+                                     (101 t)
+                                     ('Switching-Protocols t)
+                                     ((and (pred stringp)
+                                           (pred (string-prefix-p "101 "))) t))))))
+             ;; Reject methods for proxies and exotic use-cases
+             ((memq (plist-get request :method) '(TRACE OPTIONS CONNECT))
+              (http-server--send-response proc request-id '(:status Not-Implemented)))
+             (on-request
+              (pcase (func-arity on-request)
+                (`(1 . 1)
+                 (http-server--send-response
+                  proc request-id (funcall on-request request)))
+                (`(2 . 2)
+                 (funcall on-request
+                          request
+                          (lambda (response)
+                            (http-server--send-response proc request-id response))))
+                (arity
+                 (signal 'http-server-error
+                         `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
+                           "but accepts " ,arity)))))
+             (t
+              (http-server--send-response proc request-id '(:status Not-Found)))))))))))
 
 (defun http-server--request-sentinel (proc event)
   "Handle PROC receiving an EVENT."
@@ -997,23 +1000,21 @@ After a successful parse, the next one will start at (point-min) again."
 Verify methods and headers against SERVER.
 
 Add the connection PROC to the request as an escape hatch."
-  (let* ((method (gethash (plist-get request :method)
-                          (process-get proc :known-methods)))
-         (raw-target (plist-get request :target))
-         (target (http-server--split-origin-form-target raw-target))
-         (raw-headers (plist-get request :headers))
-         (headers (http-server--structure-headers proc raw-headers))
-         (host-failure (http-server--check-host proc headers)))
-    (cond
-     ((not method) '(Bad-Request . "Unknown method"))
-     ((not target) '(Bad-Request . "Request target not in origin-form"))
-     (host-failure)
-     (t `( :method ,method
-           :path ,(car target)
-           :query ,(cdr target)
-           :headers ,headers
-           :body ,(plist-get request :body)
-           :connection ,proc)))))
+  (cond*
+   ((bind* (method (gethash (plist-get request :method)
+                            (process-get proc :known-methods)))))
+   ((not method) '(Bad-Request . "Unknown method"))
+   ((bind* (target (http-server--split-origin-form-target (plist-get request :target)))))
+   ((not target) '(Bad-Request . "Request target not in origin-form"))
+   ((bind* (headers (http-server--structure-headers proc (plist-get request :headers)))))
+   ;; The failure if the Host header is missing or not allowed
+   ((http-server--check-host proc headers))
+   (t `( :method ,method
+         :path ,(car target)
+         :query ,(cdr target)
+         :headers ,headers
+         :body ,(plist-get request :body)
+         :connection ,proc))))
 
 (defun http-server--structure-headers (proc headers)
   "Convert the names of known headers in the alist HEADERS to symbols.
