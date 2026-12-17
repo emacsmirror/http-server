@@ -144,9 +144,9 @@ NAME determines the process name for the server and client connections. It defau
 
 HOST and PORT specify the network address to bind to. HOST defaults to the loopback address @code{"127.0.0.1"}@comma{} so only local programs can connect. Pass @code{"0.0.0.0"} to bind to all interfaces. The default of @code{t} for PORT chooses any free port. Use @code{http-server-url} to discover the URL of the server when using a random port.
 
-ALLOWED-HOSTS is a list of case-insensitive host names to accept requests to@comma{} i.e. which values are allowed for the @samp{Host} header@comma{} to prevent DNS rebinding attacks. Other requests get @samp{421 Misdirected Request}. The default allows @code{localhost}@comma{} @code{127.0.0.1}@comma{} @code{[::1]} and HOST@. Set it to @code{t} to accept any @samp{Host} value.
-
 SERVER-NAME is the canonical DNS name or IP address of the server@comma{} for example a DNS name of the machine when HOST is @code{"0.0.0.0"}. It defaults to HOST@comma{} except for symbolic HOST values such as @code{'local} and addresses of all interfaces such as @code{"0.0.0.0"}@comma{} for which it defaults to the loopback address.
+
+ALLOWED-HOSTS is a list of additional case-insensitive DNS names to accept requests to@comma{} i.e. values of the @samp{Host} header@comma{} such as @code{"myhost.lan"} or the public name behind a reverse proxy. SERVER-NAME@comma{} IP addresses@comma{} @samp{localhost} and its subdomains such as @samp{app.localhost} are always allowed@comma{} because @samp{*.localhost} names cannot be rebound. Requests to other DNS names get @samp{421 Misdirected Request} to prevent DNS rebinding attacks@comma{} where a malicious web page makes its own DNS name resolve to your server and then reads its responses. Set to @code{t} to accept any @samp{Host} value.
 
 ON-REQUEST is the HTTP request handler function. See @ref{Request Handlers}@comma{} @ref{Requests} and @ref{Responses}.
 

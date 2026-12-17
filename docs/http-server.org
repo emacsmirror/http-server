@@ -69,9 +69,9 @@ Stop it with:
 
   HOST and PORT specify the network address to bind to. HOST defaults to the loopback address ~"127.0.0.1"~, so only local programs can connect. Pass ~"0.0.0.0"~ to bind to all interfaces. The default of ~t~ for PORT chooses any free port. Use ~http-server-url~ to discover the URL of the server when using a random port.
 
-  ALLOWED-HOSTS is a list of case-insensitive host names to accept requests to, i.e. which values are allowed for the =Host= header, to prevent DNS rebinding attacks. Other requests get =421 Misdirected Request=. The default allows ~localhost~, ~127.0.0.1~, ~[::1]~ and HOST. Set it to ~t~ to accept any =Host= value.
-
   SERVER-NAME is the canonical DNS name or IP address of the server, for example a DNS name of the machine when HOST is ~"0.0.0.0"~. It defaults to HOST, except for symbolic HOST values such as ~'local~ and addresses of all interfaces such as ~"0.0.0.0"~, for which it defaults to the loopback address.
+
+  ALLOWED-HOSTS is a list of additional case-insensitive DNS names to accept requests to, i.e. values of the =Host= header, such as ~"myhost.lan"~ or the public name behind a reverse proxy. SERVER-NAME, IP addresses, =localhost= and its subdomains such as =app.localhost= are always allowed, because =*.localhost= names cannot be rebound. Requests to other DNS names get =421 Misdirected Request= to prevent DNS rebinding attacks, where a malicious web page makes its own DNS name resolve to your server and then reads its responses. Set to ~t~ to accept any =Host= value.
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 

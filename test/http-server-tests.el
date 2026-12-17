@@ -191,6 +191,11 @@ Unlike curl, a raw connection exposes connection reuse and closing."
       (accept-process-output conn 0.01))
     t))
 
+(defun host-response (server host)
+  "Return the response of SERVER to a GET request with Host header HOST."
+  (with-raw-connection conn server
+    (raw-response conn (format "GET / HTTP/1.1\r\nHost: %s\r\n\r\n" host))))
+
 (defun raw-header (response name)
   "Return the values of header NAME in the raw RESPONSE string."
   (let ((header-end (string-search "\r\n\r\n" response))
@@ -1309,6 +1314,50 @@ They run in order of registration, even if one of them fails."
   (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
     (should (equal (process-contact server :host) "127.0.0.1"))))
 
+(ert-deftest http-server-requires-host-header ()
+  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
+    (with-raw-connection conn server
+      (should (string-prefix-p "HTTP/1.1 400 "
+                               (raw-response conn "GET / HTTP/1.1\r\n\r\n"))))))
+
+(ert-deftest http-server-rejects-unknown-hosts ()
+  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
+    (dolist (host '("evil.example" "evil.example:80" "127.0.0.1.evil.example"
+                    "localhost.evil.example" "localhost.." "evil-localhost" "1.2.3"
+                    "[::1].evil.example" "[evil.example]" ""))
+      (with-raw-connection conn server
+        (should (string-prefix-p
+                 "HTTP/1.1 421 "
+                 (raw-response conn (format "GET / HTTP/1.1\r\nHost: %s\r\n\r\n" host))))
+        (should (raw-closed-p conn))))))
+
+;; DNS rebinding needs a DNS name, so the server can always accept IP
+;; addresses and names that browsers resolve without DNS.
+(ert-deftest http-server-accepts-rebinding-safe-hosts ()
+  (with-server server (http-server-start :allowed-hosts '("app.example")
+                                         :on-request (lambda (_) '(:status OK)))
+    (dolist (host '("localhost" "localhost:" "LOCALHOST:8080" "app.localhost"
+                    "a.b-c.Localhost:80" "my_app.localhost" "localhost."
+                    "app.localhost.:80" "127.0.0.1" "127.0.0.1:1" "192.168.1.5"
+                    "[::1]" "[::1]:80" "[FE80::1]" "[::ffff:192.168.1.5]"))
+      (should (string-prefix-p "HTTP/1.1 200 " (host-response server host))))))
+
+(ert-deftest http-server-allowed-hosts ()
+  (with-server server (http-server-start :server-name "MyHost.lan"
+                                         :allowed-hosts '("app.example")
+                                         :on-request (lambda (_) '(:status OK)))
+    (dolist (host '("myhost.lan" "APP.example:81"))
+      (should (string-prefix-p "HTTP/1.1 200 " (host-response server host))))
+    (should (string-prefix-p "HTTP/1.1 421 " (host-response server "other.example"))))
+  (with-server server (http-server-start :allowed-hosts t
+                                         :on-request (lambda (_) '(:status OK)))
+    (should (string-prefix-p "HTTP/1.1 200 " (host-response server "anything")))))
+
+(ert-deftest http-server-rejects-invalid-allowed-hosts ()
+  (dolist (allowed-hosts '("app.example" (app.example) ("a" . "b")))
+    (should-error (http-server-start :allowed-hosts allowed-hosts :log-buffer nil)
+                  :type 'wrong-type-argument)))
+
 ;;; Server URL
 
 (defun ipv6-available-p ()
@@ -1350,49 +1399,6 @@ They run in order of registration, even if one of them fails."
   (with-server server (http-server-start :server-name "::1" :log-buffer nil)
     (should (equal (http-server-url server)
                    (format "http://[::1]:%d/" (process-contact server :service))))))
-
-(ert-deftest http-server-rejects-unknown-hosts ()
-  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
-    (dolist (host '("evil.example" "evil.example:80" "127.0.0.1.evil.example"
-                    "localhost.evil.example" ""))
-      (with-raw-connection conn server
-        (should (string-prefix-p
-                 "HTTP/1.1 421 "
-                 (raw-response conn (format "GET / HTTP/1.1\r\nHost: %s\r\n\r\n" host))))
-        (should (raw-closed-p conn))))))
-
-(ert-deftest http-server-requires-host-header ()
-  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
-    (with-raw-connection conn server
-      (should (string-prefix-p "HTTP/1.1 400 "
-                               (raw-response conn "GET / HTTP/1.1\r\n\r\n"))))))
-
-(ert-deftest http-server-accepts-loopback-hosts ()
-  (with-server server (http-server-start :on-request (lambda (_) '(:status OK)))
-    (dolist (host '("localhost" "localhost:" "LOCALHOST:8080" "127.0.0.1" "127.0.0.1:1"
-                    "[::1]" "[::1]:80"))
-      (with-raw-connection conn server
-        (should (string-prefix-p
-                 "HTTP/1.1 200 "
-                 (raw-response conn (format "GET / HTTP/1.1\r\nHost: %s\r\n\r\n" host))))))))
-
-(ert-deftest http-server-allowed-hosts ()
-  (with-server server (http-server-start :allowed-hosts '("app.example")
-                                         :on-request (lambda (_) '(:status OK)))
-    (with-raw-connection conn server
-      (should (string-prefix-p
-               "HTTP/1.1 200 "
-               (raw-response conn "GET / HTTP/1.1\r\nHost: APP.example:81\r\n\r\n"))))
-    (with-raw-connection conn server
-      (should (string-prefix-p
-               "HTTP/1.1 421 "
-               (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))))
-  (with-server server (http-server-start :allowed-hosts t
-                                         :on-request (lambda (_) '(:status OK)))
-    (with-raw-connection conn server
-      (should (string-prefix-p
-               "HTTP/1.1 200 "
-               (raw-response conn "GET / HTTP/1.1\r\nHost: anything\r\n\r\n"))))))
 
 ;;; HEAD requests
 

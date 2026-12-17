@@ -261,16 +261,16 @@ the loopback address, so only local programs can connect.  Pass
 chooses any free port.  `http-server-url' returns the URL of the server
 with the chosen port.
 
-ALLOWED-HOSTS is a list of case-insensitive host names to accept
-requests to, i.e. which values are allowed for the Host header, to
-prevent DNS rebinding attacks.  Other requests get 421 Misdirected
-Request.  The default allows localhost, 127.0.0.1, [::1] and HOST.  Set
-to t to accept any Host value.
-
 SERVER-NAME is the canonical DNS name or IP address of the server, for
 example a DNS name of the machine when HOST is \"0.0.0.0\".  It defaults
 to HOST, except for symbolic HOST values and addresses of all
 interfaces, for which it defaults to the loopback address.
+
+ALLOWED-HOSTS is a list of additional case-insensitive DNS names to
+accept requests to, i.e. values of the Host header.  SERVER-NAME, IP
+addresses, localhost and its subdomains such as app.localhost are always
+allowed.  Requests to other DNS names get 421 Misdirected Request to
+prevent DNS rebinding attacks.  Set to t to accept any Host value.
 
 ON-REQUEST is a synchronous or asynchronous request handler.  If
 ON-REQUEST takes a single argument, it is called as (funcall ON-REQUEST
@@ -363,6 +363,9 @@ strings."
   (unless (or (null log-level) (memq log-level http-server-log-levels))
     (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
   (cl-check-type server-name (or null string))
+  (unless (or (eq allowed-hosts t)
+              (and (proper-list-p allowed-hosts) (seq-every-p #'stringp allowed-hosts)))
+    (signal 'wrong-type-argument (list "t or a list of strings" allowed-hosts)))
   (let* ((known-methods
           (let ((h (make-hash-table :test 'equal
                                     :size (+ (length http-server-methods)
@@ -397,14 +400,6 @@ strings."
          (_ (unless (gethash default-status known-statuses)
               (signal 'http-server-error
                       (list (format "Unknown default status %S" default-status)))))
-         (allowed-hosts
-          (if (eq allowed-hosts t)
-              t
-            (mapcar #'downcase
-                    (or allowed-hosts
-                        (list "localhost" "127.0.0.1" "[::1]"
-                              ;; Host headers bracket IPv6 literals
-                              (if (string-search ":" host) (format "[%s]" host) host))))))
          (server (make-network-process
                   :name name
                   :buffer nil
@@ -418,7 +413,6 @@ strings."
                             :known-headers ,known-headers
                             :unknown-headers ,unknown-headers
                             :known-statuses ,known-statuses
-                            :allowed-hosts ,allowed-hosts
                             :on-request ,on-request
                             :on-upgrade ,on-upgrade
                             :log-level ,log-level
@@ -429,6 +423,10 @@ strings."
                           (http-server--default-server-name
                            host (process-contact server :local)))))
     (process-put server :server-name server-name)
+    (process-put server :allowed-hosts
+                 (if (eq allowed-hosts t)
+                     t
+                   (mapcar #'downcase (cons server-name allowed-hosts))))
     (when (and (not log-buffer) (not log-buffer-given))
       ;; Generate a log-buffer if it was not explicitly set to nil
       (setq log-buffer (generate-new-buffer (format "*%s*" name)))
@@ -1040,6 +1038,19 @@ Unknown headers might be interned, kept or dropped, depending on the
 The host is a reg-name, an IPv4 address or an IPv6 literal in brackets,
 followed by an optional port, see Section 7.2 of RFC 9110.")
 
+(defconst http-server--rebinding-safe-host-regexp
+  (rx string-start
+      (or
+       ;; IPv4
+       (seq (one-or-more digit) (= 3 ?. (one-or-more digit)))
+       ;; IPv6
+       (seq ?\[ (one-or-more (any hex-digit ?: ?.)) ?\])
+       ;; RFC 6761 §6.3 reserves localhost and its subdomains for
+       ;; loopback addresses, also as absolute names with a final dot
+       (seq (zero-or-more (one-or-more (any alnum ?- ?_)) ?.) "localhost" (optional ?.)))
+      string-end)
+  "Regexp matching lowercase hosts that are safe from DNS rebinding.")
+
 (defun http-server--check-host (proc headers)
   "Return nil if HEADERS name a host that PROC allows.
 
@@ -1047,16 +1058,20 @@ Otherwise return a failure (STATUS . CONTEXT) for the response.  HEADERS
 is the alist of structured headers of the request.  RFC 9112 Section 3.2
 requires exactly one Host header."
   (let ((hosts (cl-loop for (name . value) in headers
-                        when (eq name 'Host) collect value))
-        (allowed (process-get proc :allowed-hosts)))
-    (cond
+                        when (eq name 'Host) collect value)))
+    (cond*
      ((not (length= hosts 1))
       '(Bad-Request . "Not exactly one Host header"))
-     ((or (eq allowed t)
-          (and (string-match http-server--host-regexp (car hosts))
-               (member (downcase (match-string 1 (car hosts))) allowed)))
-      nil)
-     (t `(Misdirected-Request . ,(format "Host %s not allowed" (car hosts)))))))
+     ((bind* (allowed (process-get proc :allowed-hosts))))
+     ((eq allowed t) nil)
+     ;; Bindings for the remaining clauses
+     ((bind* (value (car hosts))
+             ;; The host without the port, nil if VALUE is malformed
+             (host (and (string-match http-server--host-regexp value)
+                        (downcase (match-string 1 value))))))
+     ((and host (string-match-p http-server--rebinding-safe-host-regexp host)) nil)
+     ((member host allowed) nil)
+     (t `(Misdirected-Request . ,(format "Host %s not allowed" value))))))
 
 (defun http-server--split-origin-form-target (target)
   "Split an HTTP request TARGET in origin-form into path and query.
