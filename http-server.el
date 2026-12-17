@@ -5,7 +5,7 @@
 ;; URL: https://codeberg.org/martenlienen/http-server.el
 ;; Keywords: comm
 ;; Version: 0.2.0
-;; Package-Requires: ((emacs "30.1"))
+;; Package-Requires: ((emacs "30.1") (cond-star "1.0"))
 
 ;;; License
 
@@ -38,6 +38,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'cond-star)
 (require 'rx)
 (require 'seq)
 (require 'url-util)

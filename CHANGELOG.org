@@ -12,6 +12,8 @@ The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]
 ~http-server-ws-on-upgrade~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
 *** Default response status is ~200 OK~
 If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~.
+*** New dependency on ~cond-star~
+http-server now requires the [[https://elpa.gnu.org/packages/cond-star.html][cond-star]] package from GNU ELPA.
 ** Added
 *** Decoding helpers for paths and queries
 ~http-server-decode-path~ decodes a path into a list of segments and ~http-server-decode-query~ decodes a query into an alist of query parameters. Both signal the new error ~http-server-bad-request~ for invalid UTF-8.

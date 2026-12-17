@@ -6,7 +6,7 @@ EL_FILES = $(wildcard *.el)
 # commit [1], which allows arbitrary methods such as TRACE.
 #
 # [1] https://github.com/alphapapa/plz.el/commit/a91994aae91e4db96062abc7cbabbccf8e09cd16
-DEPS = websocket (plz :url \"https://github.com/alphapapa/plz.el\")
+DEPS = cond-star websocket (plz :url \"https://github.com/alphapapa/plz.el\")
 
 INIT_PACKAGES="(progn \
   (require 'package) \
