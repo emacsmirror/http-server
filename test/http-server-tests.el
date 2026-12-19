@@ -384,6 +384,34 @@ four")
     (should (equal (plist-get result :body) (make-string 700 ?x)))
     (should (< (- (float-time) start) 0.5))))
 
+(ert-deftest http-server-parse-long-chunk-size-line-in-linear-time ()
+  "A long chunk size line must not be matched repeatedly or with backtracking."
+  (with-temp-buffer
+    (set-buffer-multibyte nil)
+    (insert "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n")
+    (let ((start (float-time)))
+      (dotimes (_ 40)
+        (goto-char (point-max))
+        (insert (make-string 1000 ?f))
+        (should (eq (http-server--parse-http-request) 'incomplete)))
+      (should (< (- (float-time) start) 0.5)))))
+
+(ert-deftest http-server-parse-chunk-with-long-extension-in-linear-time ()
+  "A chunk whose extension and data arrive in pieces is parsed once."
+  (let ((request (concat "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+                         "1000;" (make-string 40000 ?x) "\r\n"
+                         (make-string #x1000 ?y) "\r\n0\r\n\r\n"))
+        (start (float-time))
+        result)
+    (with-temp-buffer
+      (set-buffer-multibyte nil)
+      (cl-loop for i from 0 below (length request) by 10
+               do (goto-char (point-max))
+               (insert (substring request i (min (+ i 10) (length request))))
+               (setq result (http-server--parse-http-request))))
+    (should (equal (plist-get result :body) (make-string #x1000 ?y)))
+    (should (< (- (float-time) start) 0.5))))
+
 (ert-deftest http-server-parse-an-incomplete-request-line ()
   "Parse an incomplete request line."
   (with-temp-buffer
@@ -497,6 +525,25 @@ Transfer-Encoding: chunked\r
 xyz\r
 ")
     (should (equal (car (http-server--parse-http-request)) 'Bad-Request))))
+
+(ert-deftest http-server-parse-transfer-encoding-chunk-extensions ()
+  "Chunk extensions as defined in RFC 9112 are accepted and ignored."
+  (dolist (ext '(";a" " ; a" ";a=b" " ;\ta\t=\tb" ";a=\"\"" ";a=\"x;y \\\" \\\\\""
+                 ";a;b=c;d=\"e\""))
+    (with-temp-buffer
+      (insert "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+              "5" ext "\r\nhello\r\n0" ext "\r\n\r\n")
+      (should (equal (cons ext (http-server--parse-http-request))
+                     (cons ext '(:method "POST" :target "/" :headers () :body "hello")))))))
+
+(ert-deftest http-server-parse-transfer-encoding-chunk-size-with-garbage ()
+  "Anything but a chunk extension after the chunk size is rejected."
+  (dolist (ext '("x" " 5" " " "\t"))
+    (with-temp-buffer
+      (insert "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
+              "5" ext "\r\nhello\r\n0\r\n\r\n")
+      (should (equal (cons ext (car (http-server--parse-http-request)))
+                     (cons ext 'Bad-Request))))))
 
 ;;; UTF-8
 

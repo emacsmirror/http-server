@@ -804,10 +804,12 @@ until the current one has been processed."
   "Regexp matching valid header lines.")
 
 (defconst http-server--chunk-regexp
-  (rx (group-n 1 (one-or-more hex-digit))
-      ;; Chunk extensions, which we ignore
-      (zero-or-more (not (or ?\r ?\n)))
-      ?\r?\n)
+  (rx-let ((chunk-size (one-or-more hex-digit))
+           (bws (* (any ?\s ?\t))))
+    (rx (group-n 1 chunk-size)
+        ;; Ignore chunk extensions
+        (opt bws ?\; (* (not (any "\r\n"))))
+        ?\r?\n))
   "Regexp matching a Transfer-Encoding chunk.")
 
 (cl-defstruct (http-server--parse-state
@@ -817,7 +819,7 @@ until the current one has been processed."
 The parser resumes from this state after each request chunk arrives to
 guarantee linear parsing time."
   (scanned (point-min) :documentation
-           "Buffer position up to which the header section end was searched.")
+           "Buffer position up to which the head or chunk size line end was searched.")
   (head nil :documentation
         "The plist (:method :target :headers) once the headers are parsed.")
   (body-start nil :documentation
@@ -826,6 +828,10 @@ guarantee linear parsing time."
                "Length of the body if announced by Content-Length.")
   (next-chunk nil :documentation
               "Buffer position of the next chunk size line of a chunked body.")
+  (chunk-data nil :documentation
+              "Buffer positions (START . END) of the data of the next chunk.
+
+This is computed from the information in a parsed chunk size line.")
   (chunks nil :documentation
           "Data of the chunks received so far, last chunk first."))
 
@@ -943,21 +949,32 @@ After a successful parse, the next one will start at (point-min) again."
                   `(,@head :body ,(buffer-substring body-start body-end))))
                ;; Chunked body
                ((http-server--parse-state-next-chunk state)
-                (goto-char (http-server--parse-state-next-chunk state))
                 (while t
-                  (unless (looking-at http-server--chunk-regexp)
-                    (throw 'result (if (search-forward "\r\n" nil t)
-                                       '(Bad-Request . "Invalid chunk size")
-                                     'incomplete)))
-                  (goto-char (match-end 0))
-                  (let* ((chunk-len-match (match-string 1))
-                         (chunk-len (string-to-number chunk-len-match 16))
-                         (chunk-end (+ (point) chunk-len)))
+                  (unless (http-server--parse-state-chunk-data state)
+                    (let ((line-start (http-server--parse-state-next-chunk state)))
+                      ;; Only search data that arrived since the last
+                      ;; attempt and match the regex only once the
+                      ;; line terminator has arrived
+                      (goto-char (max line-start
+                                      (1- (http-server--parse-state-scanned state))))
+                      (unless (search-forward "\r\n" nil t)
+                        (setf (http-server--parse-state-scanned state) (point-max))
+                        (throw 'result 'incomplete))
+                      (goto-char line-start)
+                      (unless (looking-at http-server--chunk-regexp)
+                        (throw 'result '(Bad-Request . "Invalid chunk size")))
+                      (setf (http-server--parse-state-chunk-data state)
+                            (cons (match-end 0)
+                                  (+ (match-end 0)
+                                     (string-to-number (match-string 1) 16))))))
+                  (pcase-let ((`(,chunk-start . ,chunk-end)
+                               (http-server--parse-state-chunk-data state)))
                     ;; Wait for the chunk data and the CRLF after it
                     (when (> (+ chunk-end 2) buffer-end)
                       (throw 'result 'incomplete))
-                    (when (zerop chunk-len)
+                    (when (= chunk-start chunk-end)
                       ;; Chunked trailer sections seem like an exotic HTTP feature
+                      (goto-char chunk-start)
                       (unless (looking-at "\r\n")
                         (throw 'result '(Not-Implemented . "Chunked trailer sections not supported")))
                       (goto-char (match-end 0))
@@ -965,14 +982,14 @@ After a successful parse, the next one will start at (point-min) again."
                              `(,@head :body ,(apply #'concat
                                                     (reverse (http-server--parse-state-chunks
                                                               state))))))
-                    (push (buffer-substring (point) chunk-end)
+                    (push (buffer-substring chunk-start chunk-end)
                           (http-server--parse-state-chunks state))
                     (goto-char chunk-end)
                     (unless (looking-at "\r\n")
                       (throw 'result '(Bad-Request . "Chunk data exceeds declared length")))
-                    (goto-char (match-end 0))
                     ;; Resume after this chunk
-                    (setf (http-server--parse-state-next-chunk state) (point)))))
+                    (setf (http-server--parse-state-next-chunk state) (match-end 0)
+                          (http-server--parse-state-chunk-data state) nil))))
                ;; No body announced, so the head is the request
                (t head))))))
     (unless (eq result 'incomplete)
