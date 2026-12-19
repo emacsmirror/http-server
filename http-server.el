@@ -631,14 +631,10 @@ If the client is awaiting a response, send an appropriate error response
 for ERR.  If they are not awaiting a response, or the error occurred
 while sending a response, close the connection to avoid leaving the
 connection in an invalid state."
-  ;; The error handlers in `http-server--process-request' and
-  ;; `http-server--send-response' are nested, so both see the same
-  ;; error
+  ;; Prevent aborting twice in case of nested error handlers
   (unless (eq err (process-get proc :aborted-error))
     (process-put proc :aborted-error err)
     (let ((bad-request (memq 'http-server-bad-request (get (car err) 'error-conditions))))
-      ;; Log the client's mistakes at debug level, so that clients
-      ;; cannot flood the log with errors
       (if bad-request
           (http-server--log proc
             (debug (format "Bad request: %s" (error-message-string err))))
