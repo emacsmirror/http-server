@@ -670,6 +670,7 @@ unless PROC is idle.  Otherwise, the next request stays in the buffer
 until the current one has been processed."
   (when (and (process-live-p proc)
              (eq (process-get proc :state) 'idle))
+    (process-put proc :aborted-error nil)
     (handler-bind
         ;; Last resort response in case an error interrupts request handling
         ((error (lambda (err) (http-server--abort-response proc err))))
