@@ -308,15 +308,17 @@ fields where NAME is a symbol and VALUE is a string.  Names are
 case-insensitive, but Header-Case such as \\='Content-Type is preferred.
 Repeat an entry to send a field multiple times, e.g. Set-Cookie.  The
 server sends Content-Length or Transfer-Encoding fields according to
-BODY, so HEADERS must not contain them.  BODY is either a unibyte string
-that will be sent as-is or a function that will be called as (funcall
-BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message body
-asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK CHUNK
-:last LAST) where CHUNK is a unibyte string to send.  By default, the
-response stays open for more chunks.  If LAST is t, it is the last chunk
-and the response is finalized.  The response to a HEAD request has the
-headers of the equivalent GET response but never a message body, so BODY
-is not sent and a BODY function is not called.
+BODY, so HEADERS must not contain them.  BODY is either a string or a
+function that will be called as (funcall BODY SEND-CHUNK).  A unibyte
+string is sent as-is and a multibyte string encoded as UTF-8.
+SEND-CHUNK lets BODY send the message body asynchronously in multiple
+chunks.  Call as (funcall SEND-CHUNK CHUNK :last LAST) where CHUNK is a
+string that is sent like a string BODY, so encoded as UTF-8 if it is
+multibyte.  By default, the response stays open for more chunks.  If
+LAST is t, it is the last chunk and the response is finalized.  The
+response to a HEAD request has the headers of the equivalent GET
+response but never a message body, so BODY is not sent and a BODY
+function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
@@ -1169,9 +1171,11 @@ client has closed or reset the connection."
 
 RESPONSE is a plist (:status STATUS :headers HEADERS :body BODY) where
 STATUS is either a full status line like \"200 OK\", a symbol denoting
-an HTTP status or a numerical HTTP status code, HEADERS is an ALIST
-of (NAME . VALUE) pairs with symbol NAME and string VALUE and BODY is an
-optional unibyte string.
+an HTTP status or a numerical HTTP status code.  HEADERS is an alist of
+\(NAME . VALUE) pairs where NAME is a symbol and
+VALUE is a string.  BODY is nil, a string, which is encoded as UTF-8 if
+it is multibyte, or a function (funcall BODY SEND-CHUNK) that streams
+the body, see `http-server-start'.
 
 If UPGRADE is non-nil, leave the connection to the upgrade handler after
 the response, for example to switch protocols after 101 Switching
@@ -1281,8 +1285,7 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
           (signal 'http-server-error
                   (list (format "A %s response cannot have a body" status-line)))))
        ((stringp body)
-        (when (multibyte-string-p body)
-          (signal 'http-server-error '("Cannot send multibyte body. Encode first.")))
+        (setq body (http-server--maybe-encode-utf-8 body))
         (setq headers (cons `(Content-Length . ,(number-to-string (length body))) headers)))
        ((functionp body)
         (setq headers (cons `(Transfer-Encoding . "chunked") headers)))
@@ -1375,10 +1378,7 @@ it open for further chunks."
       (http-server--log proc
         (error message))
       (signal 'http-server-error (list message))))
-  (when (multibyte-string-p chunk)
-    (http-server--log proc
-      (error "Tried to send multibyte chunk"))
-    (signal 'http-server-error '("Cannot send multibyte chunk. Encode first.")))
+  (setq chunk (http-server--maybe-encode-utf-8 chunk))
   ;; An empty chunk would be the last-chunk marker, so skip it
   (unless (length= chunk 0)
     (http-server--log proc
@@ -1405,6 +1405,12 @@ it open for further chunks."
     ;; Unicode characters
     (unless (string-match-p (rx (any (#x110000 . #x3fffff))) decoded)
       decoded)))
+
+(defun http-server--maybe-encode-utf-8 (string)
+  "Encode STRING as UTF-8 if it is multibyte."
+  (if (multibyte-string-p string)
+      (encode-coding-string string 'utf-8-unix)
+    string))
 
 (defun http-server--percent-decode (string)
   "Decode the percent-encoded UTF-8 STRING.

@@ -292,15 +292,15 @@ To send a field several times@comma{} set multiple entries. For example@comma{} 
 
 http-server automatically adds @samp{Date} with the current UTC timestamp (unless you set it yourself) and @samp{Content-Length} for a synchronous body or @samp{Transfer-Encoding: chunked} for an asynchronous one. If a response sets @samp{Content-Length} or @samp{Transfer-Encoding}@comma{} it is an error and the response becomes @samp{500 Internal Server Error}. Responses with status 101@comma{} 204 or 304 must have a @code{nil} or absent body and get neither @samp{Content-Length} nor @samp{Transfer-Encoding} headers.
 
-@code{:body} is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string@comma{} encode it first:
+@code{:body} is either a string or a function for asynchronous streaming. A unibyte string is sent as-is@comma{} while a multibyte string is encoded as UTF-8. This means that @code{(buffer-string)}@comma{} process outputs or @code{(format ...)} strings can be sent directly and will do the right thing (if that means UTF-8 encoding for you). Note that the @samp{Content-Type} header is not set automatically@comma{} so the response still has to set it@comma{} for example @samp{Content-Type: text/html; charset=utf-8}. To send another encoding@comma{} encode the body yourself and declare the charset:
 
 @lisp
-(encode-coding-string "Héllo" 'utf-8)
+`( :status OK
+   :headers ((Content-Type . "text/plain; charset=iso-8859-1"))
+   :body @comma{}(encode-coding-string "Héllo" 'iso-latin-1))
 @end lisp
 
-Sending a multibyte string signals an @code{http-server-error}.
-
-When @code{:body} is a function@comma{} the response is sent with @samp{Transfer-Encoding: chunked}. The function is called as @code{(funcall BODY SEND-CHUNK)}. SEND-CHUNK sends one chunk and is called as @code{(funcall SEND-CHUNK CHUNK :last LAST)} where CHUNK is a unibyte string to send. By default@comma{} the response stays open for more chunks. If @code{:last} is @code{t}@comma{} it is the last chunk and the response is finalized. For example:
+When @code{:body} is a function@comma{} the response is sent with @samp{Transfer-Encoding: chunked}. The function is called as @code{(funcall BODY SEND-CHUNK)}. SEND-CHUNK sends one chunk and is called as @code{(funcall SEND-CHUNK CHUNK :last LAST)} where CHUNK is a string that is encoded the same as a string @code{:body}. By default@comma{} the response stays open for more chunks. If @code{:last} is @code{t}@comma{} it is the last chunk and the response is finalized. For example:
 
 @lisp
 (list :status 'OK

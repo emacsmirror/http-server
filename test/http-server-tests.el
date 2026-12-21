@@ -780,6 +780,32 @@ xyz\r
       (should (string-suffix-p "\r\n\r\n1\r\na\r\n1\r\nb\r\n0\r\n\r\n"
                                (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))))))
 
+(ert-deftest http-server-encodes-multibyte-bodies-as-utf-8 ()
+  "Multibyte bodies and chunks are sent as UTF-8, keeping raw bytes as they are."
+  (let ((text (with-temp-buffer (insert "Héllo") (buffer-string)))
+        ;; Mixing in UTF-8 bytes makes them eight-bit raw-byte characters
+        (mixed (concat "é" (encode-coding-string "ü" 'utf-8) (unibyte-string #xff))))
+    (with-server server (http-server-start
+                         :on-request
+                         (lambda (request)
+                           (pcase (plist-get request :path)
+                             ("/text" `(:status OK :body ,text))
+                             ("/mixed" `(:status OK :body ,mixed))
+                             ("/chunk" `(:status OK
+                                                 :body ,(lambda (send-chunk)
+                                                          (funcall send-chunk text :last t))))))
+                         :log-level 'trace)
+      (with-raw-connection conn server
+        (let ((response (raw-response conn "GET /text HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+          (should (equal (raw-header response "Content-Length") '("6")))
+          (should (string-suffix-p "\r\n\r\nH\303\251llo" (string-to-unibyte response))))
+        (should (string-suffix-p "\r\n\r\n\303\251\303\274\377"
+                                 (string-to-unibyte
+                                  (raw-response conn "GET /mixed HTTP/1.1\r\nHost: localhost\r\n\r\n"))))
+        (should (string-suffix-p "\r\n\r\n6\r\nH\303\251llo\r\n0\r\n\r\n"
+                                 (string-to-unibyte
+                                  (raw-response conn "GET /chunk HTTP/1.1\r\nHost: localhost\r\n\r\n"))))))))
+
 (ert-deftest http-server-async-response-handler-with-async-body ()
   (with-server server (http-server-start
                        :kill-log-buffer nil

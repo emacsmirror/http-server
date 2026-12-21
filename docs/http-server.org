@@ -203,15 +203,15 @@ To send a field several times, set multiple entries. For example, set multiple c
 
 http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one. If a response sets =Content-Length= or =Transfer-Encoding=, it is an error and the response becomes =500 Internal Server Error=. Responses with status 101, 204 or 304 must have a ~nil~ or absent body and get neither =Content-Length= nor =Transfer-Encoding= headers.
 
-~:body~ is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string, encode it first:
+~:body~ is either a string or a function for asynchronous streaming. A unibyte string is sent as-is, while a multibyte string is encoded as UTF-8. This means that ~(buffer-string)~, process outputs or ~(format ...)~ strings can be sent directly and will do the right thing (if that means UTF-8 encoding for you). Note that the =Content-Type= header is not set automatically, so the response still has to set it, for example =Content-Type: text/html; charset=utf-8=. To send another encoding, encode the body yourself and declare the charset:
 
 #+begin_src emacs-lisp
-  (encode-coding-string "Héllo" 'utf-8)
+  `( :status OK
+     :headers ((Content-Type . "text/plain; charset=iso-8859-1"))
+     :body ,(encode-coding-string "Héllo" 'iso-latin-1))
 #+end_src
 
-Sending a multibyte string signals an ~http-server-error~.
-
-When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. SEND-CHUNK sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :last LAST)~ where CHUNK is a unibyte string to send. By default, the response stays open for more chunks. If ~:last~ is ~t~, it is the last chunk and the response is finalized. For example:
+When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. SEND-CHUNK sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :last LAST)~ where CHUNK is a string that is encoded the same as a string ~:body~. By default, the response stays open for more chunks. If ~:last~ is ~t~, it is the last chunk and the response is finalized. For example:
 
 #+begin_src emacs-lisp
   (list :status 'OK
