@@ -755,11 +755,26 @@ xyz\r
                                :headers '((Content-Type . "text/plain"))
                                :body
                                (lambda (send-chunk)
-                                 (funcall send-chunk "hello world, with a long-ish\n" :keep-open t)
-                                 (funcall send-chunk "message to test hex chunk length"))))
+                                 (funcall send-chunk "hello world, with a long-ish\n")
+                                 (funcall send-chunk "message to test hex chunk length" :last t))))
                        :log-level 'trace)
     (should (respond-with (plz-server 'get server "/")
                           :body "hello world, with a long-ish\nmessage to test hex chunk length"))))
+
+(ert-deftest http-server-empty-chunk-sends-nothing ()
+  "An empty chunk is skipped instead of ending the response early."
+  (with-server server (http-server-start
+                       :on-request (lambda (_request)
+                                     `( :status OK
+                                        :body ,(lambda (send-chunk)
+                                                 (funcall send-chunk "a")
+                                                 (funcall send-chunk "")
+                                                 (funcall send-chunk "b")
+                                                 (funcall send-chunk "" :last t))))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (should (string-suffix-p "\r\n\r\n1\r\na\r\n1\r\nb\r\n0\r\n\r\n"
+                               (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n"))))))
 
 (ert-deftest http-server-async-response-handler-with-async-body ()
   (with-server server (http-server-start
@@ -770,7 +785,7 @@ xyz\r
                                   `( :status Not-Acceptable
                                      :body
                                      ,(lambda (send-chunk)
-                                        (funcall send-chunk "body async or not?")))))
+                                        (funcall send-chunk "body async or not?" :last t)))))
                        :log-level 'trace)
     (should (respond-with (plz-server 'put server "/")
                           :status 406
@@ -814,7 +829,7 @@ xyz\r
                            ("/string" '(:status No-Content :body "x"))
                            ("/function" `(:status Not-Modified
                                                   :body ,(lambda (send-chunk)
-                                                           (funcall send-chunk "x"))))))
+                                                           (funcall send-chunk "x" :last t))))))
                        :log-level 'trace)
     (with-request-errors-ignored
       (with-raw-connection conn server
@@ -886,8 +901,8 @@ xyz\r
                        :on-request (lambda (_request)
                                      `( :status OK
                                         :body ,(lambda (send-chunk)
-                                                 (funcall send-chunk "a" :keep-open t)
-                                                 (funcall send-chunk "b"))))
+                                                 (funcall send-chunk "a")
+                                                 (funcall send-chunk "b" :last t))))
                        :log-level 'trace)
     (with-raw-connection conn server
       (should (string-suffix-p "1\r\na\r\n1\r\nb\r\n0\r\n\r\n"
@@ -959,7 +974,7 @@ xyz\r
                        :on-request (lambda (_request)
                                      `( :status OK
                                         :body ,(lambda (send-chunk)
-                                                 (funcall send-chunk "a" :keep-open t)
+                                                 (funcall send-chunk "a")
                                                  (error "Boom"))))
                        :log-level 'trace)
     (with-request-errors-ignored
@@ -1048,7 +1063,7 @@ xyz\r
                                        (if (equal (plist-get request :path) "/a")
                                            `( :status OK
                                               :body ,(lambda (send-chunk)
-                                                       (funcall send-chunk "a" :keep-open t)
+                                                       (funcall send-chunk "a")
                                                        (setq send-chunk-a send-chunk)))
                                          '(:status OK :body "/b")))
                          :log-level 'trace)
@@ -1057,7 +1072,7 @@ xyz\r
         (wait-for send-chunk-a)
         (process-send-string conn "GET /b HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (should (string-suffix-p "\r\n\r\n1\r\na\r\n" (raw-received conn)))
-        (funcall send-chunk-a "z")
+        (funcall send-chunk-a "z" :last t)
         (should (string-suffix-p "1\r\na\r\n1\r\nz\r\n0\r\n\r\n" (raw-read-response conn)))
         (should (string-suffix-p "\r\n\r\n/b" (raw-read-response conn)))))))
 
@@ -1094,7 +1109,7 @@ xyz\r
                                                     `( :status OK
                                                        :body ,(lambda (send-chunk)
                                                                 (setq send-chunk-a send-chunk)
-                                                                (funcall send-chunk "a"))))
+                                                                (funcall send-chunk "a" :last t))))
                                          (setq send-b send-response)))
                          :log-level 'trace)
       (with-raw-connection conn server
@@ -1117,13 +1132,13 @@ xyz\r
                                           :headers ((Connection . "close"))
                                           :body ,(lambda (send)
                                                    (setq send-chunk send)
-                                                   (funcall send "a"))))
+                                                   (funcall send "a" :last t))))
                          :log-level 'trace)
       (with-raw-connection conn server
         (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
         (let ((err (should-error (funcall send-chunk "stale") :type 'http-server-error)))
           (should (eq (car err) 'http-server-error))
-          (should (string-match-p "Pass :keep-open t" (cadr err))))))))
+          (should (string-match-p "Pass :last t" (cadr err))))))))
 
 ;;; Client disconnection
 
@@ -1134,7 +1149,7 @@ xyz\r
                                        (setq connection (plist-get request :connection))
                                        `( :status OK
                                           :body ,(lambda (send)
-                                                   (funcall send "a" :keep-open t)
+                                                   (funcall send "a")
                                                    (setq send-chunk send))))
                          :log-level 'trace)
       (with-raw-connection conn server
@@ -1182,7 +1197,7 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
   (with-pending-request-server state server
                                (lambda (_request send-response)
                                  (funcall send-response
-                                          `(:status OK :body ,(lambda (send) (funcall send "a" :keep-open t)))))
+                                          `(:status OK :body ,(lambda (send) (funcall send "a")))))
     (with-raw-connection conn server
       (process-send-string conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
       (wait-for (plist-get state :requests))
@@ -1452,7 +1467,7 @@ They run in order of registration, even if one of them fails."
                          (pcase (plist-get request :path)
                            ("/string" '(:body "hello"))
                            ("/function" `(:body ,(lambda (send-chunk)
-                                                   (funcall send-chunk "hello"))))
+                                                   (funcall send-chunk "hello" :last t))))
                            (_ '(:status OK :body "next"))))
                        :log-level 'trace)
     (with-raw-connection conn server

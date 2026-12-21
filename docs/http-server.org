@@ -202,18 +202,18 @@ http-server automatically adds =Date= with the current UTC timestamp (unless you
 
 Sending a multibyte string signals an ~http-server-error~.
 
-When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. SEND-CHUNK sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :keep-open KEEP-OPEN)~ where CHUNK is a unibyte string. If ~:keep-open~ is ~t~, the response stays open for more chunks. If ~:keep-open~ is ~nil~ or omitted, the response is finalized. For example:
+When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunked=. The function is called as ~(funcall BODY SEND-CHUNK)~. SEND-CHUNK sends one chunk and is called as ~(funcall SEND-CHUNK CHUNK :last LAST)~ where CHUNK is a unibyte string to send. By default, the response stays open for more chunks. If ~:last~ is ~t~, it is the last chunk and the response is finalized. For example:
 
 #+begin_src emacs-lisp
   (list :status 'OK
         :body (lambda (send-chunk)
-                (funcall send-chunk "first part" :keep-open t)
-                (funcall send-chunk "second part")))
+                (funcall send-chunk "first part")
+                (funcall send-chunk "second part" :last t)))
 #+end_src
 
-The body function can also defer sending to a later time, for example from a timer or process filter, as long as it eventually finalizes the response by calling SEND-CHUNK without ~:keep-open~.
+The body function can also defer sending to a later time, for example from a timer or process filter, as long as it eventually finalizes the response by calling SEND-CHUNK with ~:last t~.
 
-Both SEND-RESPONSE and SEND-CHUNK signal ~http-server-client-disconnected~ if the client has closed or reset the connection. Because the client can disconnect at any moment, this error can occur even immediately after a successful send, so request handlers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See [[*Client Disconnection]]. In contrast, calling SEND-CHUNK after the server itself has closed the connection, for example after a chunk without ~:keep-open~ finalized a response with a =Connection: close= header, is a bug in the request handler and signals ~http-server-error~.
+Both SEND-RESPONSE and SEND-CHUNK signal ~http-server-client-disconnected~ if the client has closed or reset the connection. Because the client can disconnect at any moment, this error can occur even immediately after a successful send, so request handlers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See [[*Client Disconnection]]. In contrast, calling SEND-CHUNK after the server itself has closed the connection, for example after a chunk with ~:last t~ finalized a response with a =Connection: close= header, is a bug in the request handler and signals ~http-server-error~.
 
 After a response, the connection stays open for further requests unless the request or the response has a =Connection: close= header, the request was invalid or an error interrupted the response after its headers were sent.
 
@@ -269,7 +269,7 @@ A typical pattern for long-running connections such as server-sent events:
 
 #+begin_src emacs-lisp
   (condition-case nil
-      (funcall send-chunk data :keep-open t)
+      (funcall send-chunk data)
     (http-server-client-disconnected
      ;; Mark the connection as closed and clean up server-side
      ))
@@ -623,8 +623,7 @@ Every keystroke in Emacs appears live in the browser, streamed via server-sent e
                                         (funcall send
                                                  (encode-coding-string
                                                   (format "data: %s \n\n" desc)
-                                                  'utf-8)
-                                                 :keep-open t)
+                                                  'utf-8))
                                         t)
                                     (http-server-client-disconnected nil))
                              collect send)))))

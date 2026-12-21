@@ -303,11 +303,11 @@ fields where NAME is a symbol and VALUE is a string.  BODY is either a
 unibyte string that will be sent as-is or a function that will be called
 as (funcall BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message
 body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK
-CHUNK :keep-open KEEP-OPEN) where CHUNK is a unibyte string to send and
-KEEP-OPEN, if t, will keep the response open for more chunks.
-Otherwise, the response will be finalized.  The response to a HEAD
-request has the headers of the equivalent GET response but never a
-message body, so BODY is not sent and a BODY function is not called.
+CHUNK :last LAST) where CHUNK is a unibyte string to send.  By default,
+the response stays open for more chunks.  If LAST is t, it is the last
+chunk and the response is finalized.  The response to a HEAD request has
+the headers of the equivalent GET response but never a message body, so
+BODY is not sent and a BODY function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
@@ -326,8 +326,8 @@ SEND-RESPONSE or SEND-CHUNK should always be prepared to handle this
 case.  To notice a disconnect without sending, use
 `http-server-on-abort'.  SEND-CHUNK signals `http-server-error' if the
 server has closed the connection or proceeded to the next request on a
-persistent connection, for example after a previous chunk without
-KEEP-OPEN finalized a response with a Connection: close header.
+persistent connection, for example after a previous chunk with non-nil
+LAST finalized a response with a Connection: close header.
 
 Whenever a request contains an Upgrade header, ON-UPGRADE is called
 as (funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE) if present.
@@ -1297,18 +1297,17 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
        (t
         (unless upgrade (http-server--finalize-response proc)))))))
 
-(cl-defun http-server--send-chunk (proc request-id chunk &key keep-open)
+(cl-defun http-server--send-chunk (proc request-id chunk &key last)
   "Send CHUNK of the response to request REQUEST-ID on PROC.
 
 The response is sent with chunked transfer encoding.
 
-If KEEP-OPEN is non-nil, keep the response open for further chunks.
-Otherwise, finalize the response.
-
-Sending an empty string finalizes the response."
+If LAST is non-nil, finalize the response after CHUNK.  Otherwise, keep
+it open for further chunks."
+  (cl-check-type chunk string)
   (unless (process-live-p proc)
     (if (process-get proc :closed-by-server)
-        (let ((message "Cannot send-chunk after the server closed the connection. Pass :keep-open t for the previous chunk to keep the response open."))
+        (let ((message "Cannot send-chunk after the server closed the connection. Pass :last t only with the final chunk."))
           (http-server--log proc
             (error message))
           (signal 'http-server-error (list message)))
@@ -1324,32 +1323,27 @@ Sending an empty string finalizes the response."
                   ((not (eq (process-get proc :state) 'headers-sent))
                    (format "Cannot send-chunk to the finalized response to request %d."
                            request-id)))))
-      (setq message (concat message " Pass :keep-open t for the previous chunk to keep the response open."))
+      (setq message (concat message " Pass :last t only with the final chunk."))
       (http-server--log proc
         (error message))
       (signal 'http-server-error (list message))))
-  (if (length= chunk 0)
-      (progn
-        ;; An empty chunk is equal to the last-chunk marker, so finalize the response
-        (http-server--process-send-string proc "0\r\n\r\n")
-        (http-server--finalize-response proc))
-    (when (multibyte-string-p chunk)
-      (http-server--log proc
-        (error "Tried to send multibyte chunk"))
-      (signal 'http-server-error '("Cannot send multibyte chunk. Encode first.")))
+  (when (multibyte-string-p chunk)
+    (http-server--log proc
+      (error "Tried to send multibyte chunk"))
+    (signal 'http-server-error '("Cannot send multibyte chunk. Encode first.")))
+  ;; An empty chunk would be the last-chunk marker, so skip it
+  (unless (length= chunk 0)
     (http-server--log proc
       (trace
        (http-server--prefix-lines
         "< "
         (http-server--log-fill (http-server--log-escape chunk)))))
-    (let ((message (format "%x\r\n%s\r\n%s"
-                           (length chunk)
-                           chunk
-                           ;; Send the last-chunk marker and final CRLF
-                           (if keep-open "" "0\r\n\r\n"))))
-      (http-server--process-send-string proc message)
-      (unless keep-open
-        (http-server--finalize-response proc)))))
+    (http-server--process-send-string
+     proc (format "%x\r\n%s\r\n" (length chunk) chunk)))
+  (when last
+    ;; Send the last-chunk marker and final CRLF
+    (http-server--process-send-string proc "0\r\n\r\n")
+    (http-server--finalize-response proc)))
 
 ;;; Utilities
 

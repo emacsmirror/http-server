@@ -6,6 +6,8 @@ The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]
 ** Changed
 *** Bind to loopback by default and verify Host header
 ~http-server-start~ binds to =127.0.0.1= instead of =0.0.0.0=, so servers are no longer reachable from the network by default. Pass ~:host "0.0.0.0" :allowed-hosts t~ to restore the old behavior. Requests must now have exactly one =Host= header (=400 Bad Request= otherwise) naming an allowed host (=421 Misdirected Request= otherwise) to prevent DNS rebinding. ~:server-name~, IP addresses, and =localhost= and its subdomains are always allowed. Pass other DNS names to ~:allowed-hosts~ or set it to ~t~ to allow any host.
+*** SEND-CHUNK keeps the response open by default
+SEND-CHUNK now keeps the response open unless called with ~:last t~, which replaces ~:keep-open~. Calls without a keyword no longer finalize the response, so add ~:last t~ to the final call of existing body functions. An empty chunk no longer finalizes the response but sends nothing, so that finalizing a response is always explicit. Call ~(funcall send-chunk "" :last t)~ to finalize without sending more data.
 *** Raw request paths and queries
 ~:path~ and ~:query~ in the request plist are now raw, percent-encoded strings instead of decoded, because decoding made encoded delimiters such as =%2F= and =%26= indistinguishable from real ones. ~:query~ is ~nil~ instead of ~""~ if the request target has no query. Use ~http-server-decode-path~ and ~http-server-decode-query~ to decode them.
 *** Verify Origin header of WebSockets

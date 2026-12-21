@@ -268,8 +268,7 @@ Every keystroke in Emacs appears live in the browser, streamed via server-sent e
                                         (funcall send
                                                  (encode-coding-string
                                                   (format "data: %s \n\n" desc)
-                                                  'utf-8)
-                                                 :keep-open t)
+                                                  'utf-8))
                                         t)
                                     (http-server-client-disconnected nil))
                              collect send)))))
