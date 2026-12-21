@@ -351,7 +351,7 @@ connections are closed.
 
 By default, the server accepts only the standard methods and headers
 listed in `http-server-methods' and `http-server-headers'.  To accept
-others, pass list of method and header symbols as EXTRA-METHODS and
+others, pass lists of method and header symbols as EXTRA-METHODS and
 EXTRA-HEADERS, respectively.
 
 UNKNOWN-HEADERS is called as (funcall UNKNOWN-HEADERS NAME) for each
