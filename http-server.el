@@ -461,7 +461,7 @@ See Section 3.2.2 of RFC 3986."
       (format "[%s]" name)
     name))
 
-(cl-defun http-server-stop (server)
+(defun http-server-stop (server)
   "Stop SERVER: Close the network socket, all connections and delete buffers."
   (delete-process server)
   ;; Emacs keeps accepted connections open after deleting the server
