@@ -155,7 +155,7 @@ for the official registry.")
 
 (eval-and-compile
   ;; Has to be available at compile time for http-server--log
-  (defconst http-server-log-levels '(trace debug info warning error)
+  (defconst http-server--log-levels '(trace debug info warning error)
     "Possible log levels from most to least chatty."))
 
 (defvar http-server-log-level 'info
@@ -184,7 +184,7 @@ logged."
          (let* ((inhibit-read-only t)
                 (,point-at-max (equal (point) (point-max)))
                 (,proc-level (or (process-get ,proc :log-level) http-server-log-level))
-                (,proc-level-pos (seq-position http-server-log-levels ,proc-level))
+                (,proc-level-pos (seq-position http-server--log-levels ,proc-level))
                 (,host (process-contact ,proc :host))
                 (,port (process-contact ,proc :service)))
            (save-excursion
@@ -194,7 +194,7 @@ logged."
                   (let* ((level (car clause))
                          (level-name (format "%-5s" (upcase (symbol-name level))))
                          (body (cdr clause)))
-                    `(when-let* (((<= ,proc-level-pos ,(seq-position http-server-log-levels level)))
+                    `(when-let* (((<= ,proc-level-pos ,(seq-position http-server--log-levels level)))
                                  (,message (progn ,@body)))
                        (let ((prefix (format "%s %s %s:%d: "
                                              (format-time-string "%Y/%m/%d %T.%3N")
@@ -360,7 +360,7 @@ raw header name string.  It must return nil to drop the header or a
 symbol or string to use as the header name.  The default is #\\='ignore,
 which drops all unknown headers.  Use #\\='identity to keep them as
 strings."
-  (unless (or (null log-level) (memq log-level http-server-log-levels))
+  (unless (or (null log-level) (memq log-level http-server--log-levels))
     (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
   (cl-check-type server-name (or null string))
   (unless (or (eq allowed-hosts t)
