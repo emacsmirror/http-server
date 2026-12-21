@@ -286,7 +286,8 @@ PATH and QUERY are the path and query components of the request target
 as raw, percent-encoded strings.  QUERY is nil if the target has no
 query.  HEADERS is an alist of (NAME . VALUE) header fields where NAME
 is a symbol such as \\='Content-Type or the return value of
-UNKNOWN-HEADERS for unknown headers and VALUE is a string.  BODY is a
+UNKNOWN-HEADERS for unknown headers and VALUE is a string.  A repeated
+header field produces multiple entries in arrival order.  BODY is a
 unibyte string without any decoding applied.  CONNECTION is the network
 connection to the client, see info node `(elisp)Network'.  ID
 distinguishes multiple requests on the same persistent CONNECTION.  Use
@@ -299,7 +300,8 @@ response status either as an integer code like 404, a symbol such as
 \\='OK or \\='Not-Found or a full status line string like \"200 OK\" for
 non-standard status codes.  If STATUS is not given, respond with
 DEFAULT-STATUS.  HEADERS is again an alist of (NAME . VALUE) header
-fields where NAME is a symbol and VALUE is a string.  BODY is either a
+fields where NAME is a symbol and VALUE is a string.  Repeat an entry
+to send a field multiple times, e.g. Set-Cookie.  BODY is either a
 unibyte string that will be sent as-is or a function that will be called
 as (funcall BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message
 body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK

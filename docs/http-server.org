@@ -156,7 +156,7 @@ For each incoming HTTP request, http-server calls your request handler with the 
 
   Decode the raw request QUERY into an alist of ~(NAME . VALUE)~. Decode QUERY as =application/x-www-form-urlencoded=: split it at =&=, split each segment at the first ===, and decode both parts from percent-encoded UTF-8 after replacing =+= with a space. A parameter without === has the value ~""~. The alist has the parameters in the same order as in QUERY and repeated parameters produce multiple entries. For example, ~"a=1%262&b=x+y&b"~ decodes to ~(("a" . "1&2") ("b" . "x y") ("b" . ""))~. QUERY may be ~nil~. Signals ~http-server-bad-request~ if a name or value is not valid UTF-8, see [[*Errors in Request Handlers]].
 
-~:headers~ is an alist of header fields where each element is ~(NAME . VALUE)~. NAME is a symbol with the canonical capitalization, such as ~Content-Type~, ~Accept~ or ~Host~, or the return value of ~:unknown-headers~ for unknown headers. VALUE is a string. By default, only header field names listed in ~http-server-headers~ (or passed as ~:extra-headers~ to ~http-server-start~) are included; unknown headers are silently dropped. See ~:unknown-headers~ in ~http-server-start~ for other strategies.
+~:headers~ is an alist of header fields where each element is ~(NAME . VALUE)~. NAME is a symbol with the canonical capitalization, such as ~Content-Type~, ~Accept~ or ~Host~, or the return value of ~:unknown-headers~ for unknown headers. VALUE is a string. By default, only header field names listed in ~http-server-headers~ (or passed as ~:extra-headers~ to ~http-server-start~) are included; unknown headers are silently dropped. See ~:unknown-headers~ in ~http-server-start~ for other strategies. If a request has the same header field multiple times, each occurrence becomes one entry in the alist, in the same order as in the request.
 
 ~:body~ is the raw message body as a unibyte string, or ~nil~ if the request has no body. http-server does not decode the body in any way -- it gives you the bytes exactly as they arrived. If you expect a UTF-8 encoded body, decode it yourself:
 
@@ -190,6 +190,15 @@ Your request handler must respond with a plist with the following optional keys:
 #+begin_src emacs-lisp
   '((Content-Type . "application/json")
     (Cache-Control . "no-cache"))
+#+end_src
+
+Spell field name symbols in the idiomatic =Header-Case=. This is particularly important for fields that http-server uses internally or sets a default value for such as =Connection= and =Date=.
+
+To send a field several times, set multiple entries. For example, set multiple cookies with
+
+#+begin_src emacs-lisp
+  '((Set-Cookie . "session=abc123; Path=/; HttpOnly; Secure")
+    (Set-Cookie . "theme=dark; Path=/"))
 #+end_src
 
 http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one. Responses with status 1xx, 204 or 304 must have a ~nil~ or absent body and get neither =Content-Length= nor =Transfer-Encoding= headers.
