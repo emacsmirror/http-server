@@ -620,8 +620,10 @@ xyz\r
                           :status 400))))
 
 (ert-deftest http-server-rejects-unsupported-methods ()
-  (dolist (method '(trace options connect))
-    (with-server server (http-server-start :log-level 'trace)
+  "RFC 9110 §9.1: Unknown methods get 501, including TRACE and CONNECT by default."
+  (dolist (method '(trace connect unknown))
+    (with-server server (http-server-start :on-request (lambda (_r) '(:status OK))
+                                           :log-level 'trace)
       (should (respond-with (plz-server method server "/")
                             :status 501)))))
 
@@ -633,7 +635,7 @@ xyz\r
 (ert-deftest http-server-accepts-extra-methods ()
   (with-server server (http-server-start :log-level 'trace)
     (should (respond-with (plz-server 'extra server "/")
-                          :status 400)))
+                          :status 501)))
   (with-server server (http-server-start :on-request (lambda (_r) '(:status OK))
                                          :extra-methods '(EXTRA)
                                          :log-level 'trace)

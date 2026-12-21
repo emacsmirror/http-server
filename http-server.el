@@ -49,7 +49,10 @@
 
 ;;; HTTP constants
 
-(defconst http-server-methods '(GET HEAD POST PUT DELETE CONNECT OPTIONS TRACE PATCH)
+;; CONNECT needs a target in authority-form, which is not supported,
+;; and TRACE only matters for proxies which are out of scope of
+;; http-server for now
+(defconst http-server-methods '(GET HEAD POST PUT DELETE OPTIONS PATCH)
   "Known HTTP methods.")
 
 (defconst http-server-status-codes-and-phrases
@@ -743,9 +746,6 @@ until the current one has been processed."
                                      ('Switching-Protocols t)
                                      ((and (pred stringp)
                                            (pred (string-prefix-p "101 "))) t))))))
-             ;; Reject methods for proxies and exotic use-cases
-             ((memq (plist-get request :method) '(TRACE OPTIONS CONNECT))
-              (http-server--send-response proc request-id '(:status Not-Implemented)))
              (on-request
               (pcase (func-arity on-request)
                 (`(1 . 1)
@@ -1019,7 +1019,8 @@ Add the connection PROC to the request as an escape hatch."
   (cond*
    ((bind* (method (gethash (plist-get request :method)
                             (process-get proc :known-methods)))))
-   ((not method) '(Bad-Request . "Unknown method"))
+   ;; RFC 9110 §9.1: 501 for unrecognized methods
+   ((not method) '(Not-Implemented . "Unknown method"))
    ((bind* (target (http-server--split-origin-form-target (plist-get request :target)))))
    ((not target) '(Bad-Request . "Request target not in origin-form"))
    ((bind* (headers (http-server--structure-headers proc (plist-get request :headers)))))

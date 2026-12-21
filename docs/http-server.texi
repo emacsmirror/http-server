@@ -162,7 +162,7 @@ If KILL-CONNECTION-BUFFERS is @code{t} (the default)@comma{} connection buffers 
 
 DEFAULT-STATUS is the status code used when the request handler returns a response without @code{:status}. It defaults to @code{OK}.
 
-By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Unknown methods in a request are rejected with @samp{400 Bad Request}.
+By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Requests with other methods get @samp{501 Not Implemented}.
 
 UNKNOWN-HEADER-FUNCTION is called as @code{(funcall UNKNOWN-HEADER-FUNCTION NAME)} for each header not in @code{http-server-headers} or EXTRA-HEADERS@comma{} where NAME is the raw header name string. It must return @code{nil} to drop the header or a symbol or string to use as the header name. The default is @code{#'ignore}@comma{} which drops all unknown headers. Use @code{#'identity} to keep them as strings.
 @end defun
@@ -229,7 +229,7 @@ For each incoming HTTP request@comma{} http-server calls your request handler wi
  :id ID)
 @end lisp
 
-@code{:method} is a symbol such as @code{GET}@comma{} @code{POST}@comma{} @code{PUT}@comma{} @code{DELETE}@comma{} @code{HEAD} or @code{PATCH}. http-server uses uppercase symbols with the canonical HTTP spelling. The server accepts GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE and PATCH requests. CONNECT@comma{} OPTIONS and TRACE are rejected automatically with @samp{501 Not Implemented}.
+@code{:method} is a symbol such as @code{GET}@comma{} @code{POST}@comma{} @code{PUT}@comma{} @code{DELETE}@comma{} @code{HEAD} or @code{PATCH}. http-server uses uppercase symbols with the canonical HTTP spelling. By default@comma{} the server passes GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE@comma{} OPTIONS and PATCH requests to the handler. CONNECT and TRACE requests are rejected with @samp{501 Not Implemented}.
 
 @code{:path} is the path component of the request target as a raw@comma{} percent-encoded string. For example@comma{} a request to @samp{/hello%20world?foo=bar} produces a @code{:path} of @code{"/hello%20world"}. Matching it against literal paths such as @code{(pcase path ("/ws" ...))} works for simple paths that clients send unencoded@comma{} which are those made of letters@comma{} digits and @samp{-._~/}. To be correct and robust in all cases@comma{} e.g. path segments containing percent-encoded slashes (@samp{%2F})@comma{} match the segments from @code{http-server-decode-path} instead@comma{} here @code{("hello world")}.
 
@@ -901,7 +901,7 @@ Supported:
 
 @itemize
 @item
-HTTP methods: GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE and PATCH (RFC 5789).
+HTTP methods: GET@comma{} HEAD@comma{} POST@comma{} PUT@comma{} DELETE@comma{} OPTIONS and PATCH (RFC 5789).
 @item
 Request bodies: fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked).
 @item
@@ -918,9 +918,9 @@ Not supported:
 
 @itemize
 @item
-The CONNECT@comma{} OPTIONS and TRACE methods. The server responds with @samp{501 Not Implemented}.
+The CONNECT and TRACE methods. The server responds with @samp{501 Not Implemented}.
 @item
-Request targets in absolute-form@comma{} authority-form or asterisk-form@comma{} as these are only relevant for proxy servers and the unsupported methods above.
+Request targets in absolute-form@comma{} authority-form or asterisk-form@comma{} as these are only relevant for proxy servers@comma{} CONNECT and server-wide @samp{OPTIONS *} requests.
 @item
 Header field values outside the visible ASCII range@comma{} since non-ASCII header values are an HTTP/1.0 compatibility feature.
 @item

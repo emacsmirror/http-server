@@ -315,7 +315,7 @@ http-server implements a subset of HTTP/1.1 as defined in [[https://www.rfc-edit
 
 Supported:
 
-- HTTP methods: GET, HEAD, POST, PUT, DELETE and PATCH (RFC 5789).
+- HTTP methods: GET, HEAD, POST, PUT, DELETE, OPTIONS and PATCH (RFC 5789).
 - Request bodies: fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked).
 - Response bodies: fixed-length (string) and chunked (streaming function).
 - Synchronous and asynchronous request handlers.
@@ -324,8 +324,8 @@ Supported:
 
 Not supported:
 
-- The CONNECT, OPTIONS and TRACE methods. The server responds with =501 Not Implemented=.
-- Request targets in absolute-form, authority-form or asterisk-form, as these are only relevant for proxy servers and the unsupported methods above.
+- The CONNECT and TRACE methods. The server responds with =501 Not Implemented=.
+- Request targets in absolute-form, authority-form or asterisk-form, as these are only relevant for proxy servers, CONNECT and server-wide =OPTIONS *= requests.
 - Header field values outside the visible ASCII range, since non-ASCII header values are an HTTP/1.0 compatibility feature.
 - WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are silently ignored.
 

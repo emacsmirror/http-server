@@ -16,6 +16,8 @@ SEND-CHUNK now keeps the response open unless called with ~:last t~, which repla
 If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~.
 *** ~:unknown-headers~ is now ~:unknown-header-function~
 The ~:unknown-headers~ parameter of ~http-server-start~ was renamed to ~:unknown-header-function~ to bring it in line with common Emacs Lisp coding conventions.
+*** OPTIONS accepted and unknown methods error changed to 501
+OPTIONS requests are now accepted and handled like the other methods. Unrecognized methods now get =501 Not Implemented= instead of the previous =400 Bad Request= (RFC 9110 §9.1).
 *** New dependency on ~cond-star~
 http-server now requires the [[https://elpa.gnu.org/packages/cond-star.html][cond-star]] package from GNU ELPA in version 1.1 or later. Version 1.0 is not sufficient, because the 1.0 on GNU ELPA is different from the 1.0 shipped with Emacs 31 and lacks its patches.
 ** Added
