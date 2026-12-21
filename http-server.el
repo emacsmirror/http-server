@@ -304,16 +304,19 @@ response status either as an integer code like 404, a symbol such as
 non-standard status codes.  1xx statuses are not allowed, except 101 in
 responses from ON-UPGRADE.  If STATUS is not given, respond with
 DEFAULT-STATUS.  HEADERS is again an alist of (NAME . VALUE) header
-fields where NAME is a symbol and VALUE is a string.  Repeat an entry to
-send a field multiple times, e.g. Set-Cookie.  BODY is either a unibyte
-string that will be sent as-is or a function that will be called
-as (funcall BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message
-body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK
-CHUNK :last LAST) where CHUNK is a unibyte string to send.  By default,
-the response stays open for more chunks.  If LAST is t, it is the last
-chunk and the response is finalized.  The response to a HEAD request has
-the headers of the equivalent GET response but never a message body, so
-BODY is not sent and a BODY function is not called.
+fields where NAME is a symbol and VALUE is a string.  Names are
+case-insensitive, but Header-Case such as \\='Content-Type is preferred.
+Repeat an entry to send a field multiple times, e.g. Set-Cookie.  The
+server sends Content-Length or Transfer-Encoding fields according to
+BODY, so HEADERS must not contain them.  BODY is either a unibyte string
+that will be sent as-is or a function that will be called as (funcall
+BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message body
+asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK CHUNK
+:last LAST) where CHUNK is a unibyte string to send.  By default, the
+response stays open for more chunks.  If LAST is t, it is the last chunk
+and the response is finalized.  The response to a HEAD request has the
+headers of the equivalent GET response but never a message body, so BODY
+is not sent and a BODY function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
@@ -597,10 +600,16 @@ Call the :on-abort functions of a request that is still in progress."
               ((buffer-live-p buffer)))
     (kill-buffer buffer)))
 
+(defun http-server--header-name-equal (name string)
+  "Return non-nil if header NAME, a symbol or string, equals STRING.
+
+Header names are case-insensitive, see RFC 9110 §5.1."
+  (string-equal-ignore-case (if (symbolp name) (symbol-name name) name) string))
+
 (defun http-server--connection-close-p (headers)
   "Return non-nil if HEADERS contain any Connection header with close."
   (cl-loop for (name . value) in headers
-           thereis (and (eq name 'Connection)
+           thereis (and (http-server--header-name-equal name "Connection")
                         (member-ignore-case "close" (split-string value "," t "[ \t]*")))))
 
 (defun http-server--begin-response (proc request close)
@@ -1205,13 +1214,19 @@ other error aborts the response, see `http-server--abort-response'."
 
 Reject names that are not tokens and control characters other than tab
 in the status line or values, so that handler-provided data, such as
-decoded request paths, cannot split the response."
+decoded request paths, cannot split the response.  Also reject response
+framing headers, to make sure they do not mess with the ones the server
+computes."
   (unless (string-match-p http-server--status-line-regexp status-line)
     (signal 'http-server-error (list (format "Invalid status line %S" status-line))))
   (pcase-dolist (`(,name . ,value) headers)
     (unless (and (symbolp name)
                  (string-match-p http-server--field-name-regexp (symbol-name name)))
       (signal 'http-server-error (list (format "Invalid header name %S" name))))
+    (when (or (http-server--header-name-equal name "Content-Length")
+              (http-server--header-name-equal name "Transfer-Encoding"))
+      (signal 'http-server-error
+              (list (format "Header %s is reserved for the server" name))))
     (unless (and (stringp value)
                  (string-match-p http-server--field-value-regexp value))
       (signal 'http-server-error
@@ -1225,26 +1240,29 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
          (headers (plist-get response :headers))
          (body (plist-get response :body))
          (exchange (process-get proc :exchange))
-         (close (and (not upgrade)
-                     (or (http-server--exchange-close exchange)
-                         (http-server--connection-close-p headers)))))
+         ;; Resolve status to a status line string
+         (status-line (if (stringp status)
+                          status
+                        (gethash status (process-get proc :known-statuses)))))
+    (unless status-line
+      (signal 'http-server-error
+              (list (format "Unknown status %s. Pass a full status line such as \"418 I'm a teapot\" for non-standard status codes."
+                            status))))
 
-    ;; RFC 9112 §9.6: A server that closes the connection should send
-    ;; the close option
-    (when (and close (not (http-server--connection-close-p headers)))
-      (setq headers (cons '(Connection . "close") headers)))
-    (setf (http-server--exchange-close exchange) close)
+    ;; Validate first, so that the header checks below can rely on
+    ;; symbol names
+    (http-server--validate-response-head status-line headers)
 
-    ;; Resolve status to a status line string
-    (let* ((status-line (if (stringp status)
-                            status
-                          (gethash status (process-get proc :known-statuses))))
-           (status-code (and status-line (string-to-number status-line))))
-      (unless status-line
-        (signal 'http-server-error
-                (list (format "Unknown status %s. Pass a full status line such as \"418 I'm a teapot\" for non-standard status codes."
-                              status))))
-      (http-server--validate-response-head status-line headers)
+    (let ((status-code (and status-line (string-to-number status-line)))
+          (close (and (not upgrade)
+                      (or (http-server--exchange-close exchange)
+                          (http-server--connection-close-p headers)))))
+      ;; RFC 9112 §9.6: A server that closes the connection should send
+      ;; the close option
+      (when (and close (not (http-server--connection-close-p headers)))
+        (setq headers (cons '(Connection . "close") headers)))
+      (setf (http-server--exchange-close exchange) close)
+
       ;; Interim responses would end the exchange before the final
       ;; response, and 101 is only final when upgrading
       (when (and (<= 100 status-code 199) (not (and upgrade (= status-code 101))))
@@ -1272,7 +1290,8 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
         (setq headers (cons `(Content-Length . "0") headers))))
 
       ;; RFC9110: An origin server with a clock MUST generate a Date header field.
-      (unless (assoc 'Date headers)
+      (unless (cl-loop for (name . _) in headers
+                       thereis (http-server--header-name-equal name "Date"))
         (let ((system-time-locale "C"))
           (setq headers (cons (cons 'Date (format-time-string "%a, %d %b %Y %T GMT" nil t))
                               headers))))

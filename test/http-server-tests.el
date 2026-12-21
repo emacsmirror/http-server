@@ -845,6 +845,32 @@ xyz\r
                    "HTTP/1.1 500 "
                    (raw-response conn (format "GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path)))))))))
 
+(ert-deftest http-server-rejects-framing-headers ()
+  "The server frames the body, so handler framing headers would conflict."
+  (with-server server (http-server-start
+                       :on-request
+                       (lambda (request)
+                         (pcase (plist-get request :path)
+                           ("/content-length" '(:headers ((Content-Length . "1")) :body "x"))
+                           ("/lowercase" '(:headers ((content-length . "1")) :body "x"))
+                           ("/transfer-encoding" '(:headers ((Transfer-Encoding . "chunked"))))))
+                       :log-level 'trace)
+    (with-request-errors-ignored
+      (with-raw-connection conn server
+        (dolist (path '("/content-length" "/lowercase" "/transfer-encoding"))
+          (should (string-prefix-p
+                   "HTTP/1.1 500 "
+                   (raw-response conn (format "GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path)))))))))
+
+(ert-deftest http-server-keeps-handler-date-in-any-case ()
+  (with-server server (http-server-start
+                       :on-request (lambda (_request) '(:headers ((date . "Thu, 01 Jan 1970 00:00:00 GMT"))))
+                       :log-level 'trace)
+    (with-raw-connection conn server
+      (should (equal (raw-header (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+                                 "Date")
+                     '("Thu, 01 Jan 1970 00:00:00 GMT"))))))
+
 (ert-deftest http-server-rejects-interim-responses ()
   "A 1xx response would end the exchange before the final response."
   (with-server server (http-server-start
@@ -941,14 +967,15 @@ xyz\r
         (should (raw-closed-p conn))))))
 
 (ert-deftest http-server-closes-connection-on-response-connection-close ()
-  (with-server server (http-server-start
-                       :on-request (lambda (_request)
-                                     '(:status OK :headers ((Connection . "close"))))
-                       :log-level 'trace)
-    (with-raw-connection conn server
-      (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
-        (should (equal (raw-header response "Connection") '("close"))))
-      (should (raw-closed-p conn)))))
+  (dolist (name '(Connection connection))
+    (with-server server (http-server-start
+                         :on-request (lambda (_request)
+                                       `(:status OK :headers ((,name . "close"))))
+                         :log-level 'trace)
+      (with-raw-connection conn server
+        (let ((response (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
+          (should (equal (raw-header response "Connection") '("close"))))
+        (should (raw-closed-p conn))))))
 
 (ert-deftest http-server-closes-connection-after-invalid-request ()
   (with-server server (http-server-start :on-request (lambda (_request) '(:status OK))

@@ -14,6 +14,8 @@ SEND-CHUNK now keeps the response open unless called with ~:last t~, which repla
 ~http-server-ws-on-upgrade~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
 *** Default response status is =200 OK=
 If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~.
+*** Framing headers in responses are rejected
+Responses with a =Content-Length= or =Transfer-Encoding= header from the request handler now send =500 Internal Server Error=, because they would duplicate or contradict the headers that the server derives from the body.
 *** ~:unknown-headers~ is now ~:unknown-header-function~
 The ~:unknown-headers~ parameter of ~http-server-start~ was renamed to ~:unknown-header-function~ to bring it in line with common Emacs Lisp coding conventions.
 *** OPTIONS accepted and unknown methods error changed to 501
@@ -32,6 +34,8 @@ If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronousl
 ** Fixed
 *** Respond after a quit in a request handler
 If a request handler or a response body function quits, e.g. because of =C-g=, the client now gets =500 Internal Server Error= instead of waiting forever for a response.
+*** Case-insensitive =Date= and =Connection= response headers
+Response headers such as ~date~ or ~connection~ in any capitalization now replace the automatic =Date= header and close the connection, respectively, instead of duplicating =Date= or being ignored.
 *** Reachable URLs from ~http-server-url~
 For servers bound to all interfaces, such as ~"0.0.0.0"~, ~http-server-url~ now returns a URL with the loopback address unless ~:server-name~ is given. IPv6 addresses are enclosed in brackets and symbolic hosts such as ~'local~ give their address instead of =http://local:PORT=. Characters that are not allowed in a URL, such as spaces, are percent-encoded in PATH.
 *** UTF-8 in WebSocket text messages
