@@ -272,7 +272,7 @@ Your request handler must respond with a plist with the following optional keys:
   :body BODY)
 @end lisp
 
-@code{:status} is the HTTP status code@comma{} specified as a symbol@comma{} an integer@comma{} or a string. As a symbol@comma{} use the reason phrase with spaces replaced by hyphens@comma{} such as @code{OK}@comma{} @code{Not-Found}@comma{} @code{Internal-Server-Error}. As an integer@comma{} use the numeric code@comma{} such as @code{200}@comma{} @code{404}@comma{} @code{500}. As a string@comma{} pass a full status line like @code{"418 I'm a Teapot"} for non-standard status codes. If @code{:status} is omitted@comma{} the server responds with the @code{:default-status} configured in @code{http-server-start} (which defaults to @code{OK}). See @code{http-server-status-codes-and-phrases} for all supported symbol and integer codes.
+@code{:status} is the HTTP status code@comma{} specified as a symbol@comma{} an integer@comma{} or a string. As a symbol@comma{} use the reason phrase with spaces replaced by hyphens@comma{} such as @code{OK}@comma{} @code{Not-Found}@comma{} @code{Internal-Server-Error}. As an integer@comma{} use the numeric code@comma{} such as @code{200}@comma{} @code{404}@comma{} @code{500}. As a string@comma{} pass a full status line like @code{"418 I'm a Teapot"} for non-standard status codes. Interim 1xx statuses are not allowed@comma{} except @samp{101 Switching Protocols} in responses from @code{:on-upgrade}. If @code{:status} is omitted@comma{} the server responds with the @code{:default-status} configured in @code{http-server-start} (which defaults to @code{OK}). See @code{http-server-status-codes-and-phrases} for all supported symbol and integer codes.
 
 @code{:headers} is an alist of @code{(NAME . VALUE)} pairs where NAME is a symbol and VALUE is a string@comma{} for example:
 
@@ -290,7 +290,7 @@ To send a field several times@comma{} set multiple entries. For example@comma{} 
   (Set-Cookie . "theme=dark; Path=/"))
 @end lisp
 
-http-server automatically adds @samp{Date} with the current UTC timestamp (unless you set it yourself) and @samp{Content-Length} for a synchronous body or @samp{Transfer-Encoding: chunked} for an asynchronous one. Responses with status 1xx@comma{} 204 or 304 must have a @code{nil} or absent body and get neither @samp{Content-Length} nor @samp{Transfer-Encoding} headers.
+http-server automatically adds @samp{Date} with the current UTC timestamp (unless you set it yourself) and @samp{Content-Length} for a synchronous body or @samp{Transfer-Encoding: chunked} for an asynchronous one. Responses with status 101@comma{} 204 or 304 must have a @code{nil} or absent body and get neither @samp{Content-Length} nor @samp{Transfer-Encoding} headers.
 
 @code{:body} is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string@comma{} encode it first:
 
@@ -922,9 +922,11 @@ The CONNECT and TRACE methods. The server responds with @samp{501 Not Implemente
 @item
 Request targets in absolute-form@comma{} authority-form or asterisk-form@comma{} as these are only relevant for proxy servers@comma{} CONNECT and server-wide @samp{OPTIONS *} requests.
 @item
+Interim responses such as @samp{103 Early Hints}.
+@item
 Header field values outside the visible ASCII range@comma{} since non-ASCII header values are an HTTP/1.0 compatibility feature.
 @item
-WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are silently ignored.
+WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are ignored.
 @end itemize
 
 @node Index

@@ -301,11 +301,12 @@ Similarly in both cases, RESPONSE is a plist (:status STATUS :headers
 HEADERS :body BODY) where all entries are optional.  STATUS is the
 response status either as an integer code like 404, a symbol such as
 \\='OK or \\='Not-Found or a full status line string like \"200 OK\" for
-non-standard status codes.  If STATUS is not given, respond with
+non-standard status codes.  1xx statuses are not allowed, except 101 in
+responses from ON-UPGRADE.  If STATUS is not given, respond with
 DEFAULT-STATUS.  HEADERS is again an alist of (NAME . VALUE) header
-fields where NAME is a symbol and VALUE is a string.  Repeat an entry
-to send a field multiple times, e.g. Set-Cookie.  BODY is either a
-unibyte string that will be sent as-is or a function that will be called
+fields where NAME is a symbol and VALUE is a string.  Repeat an entry to
+send a field multiple times, e.g. Set-Cookie.  BODY is either a unibyte
+string that will be sent as-is or a function that will be called
 as (funcall BODY SEND-CHUNK).  SEND-CHUNK lets BODY send the message
 body asynchronously in multiple chunks.  Call as (funcall SEND-CHUNK
 CHUNK :last LAST) where CHUNK is a unibyte string to send.  By default,
@@ -1217,14 +1218,20 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
     (setf (http-server--exchange-close exchange) close)
 
     ;; Resolve status to a status line string
-    (let ((status-line (if (stringp status)
-                           status
-                         (gethash status (process-get proc :known-statuses)))))
+    (let* ((status-line (if (stringp status)
+                            status
+                          (gethash status (process-get proc :known-statuses))))
+           (status-code (and status-line (string-to-number status-line))))
       (unless status-line
         (signal 'http-server-error
                 (list (format "Unknown status %s. Pass a full status line such as \"418 I'm a teapot\" for non-standard status codes."
                               status))))
       (http-server--validate-response-head status-line headers)
+      ;; Interim responses would end the exchange before the final
+      ;; response, and 101 is only final when upgrading
+      (when (and (<= 100 status-code 199) (not (and upgrade (= status-code 101))))
+        (signal 'http-server-error
+                (list (format "Cannot send interim response %s" status-line))))
 
       ;; Validate body and add implied headers
       (cond
@@ -1233,8 +1240,7 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
        ;; and 204 responses, and in 304 responses it would have to
        ;; describe the selected representation instead of the empty
        ;; body.
-       ((let ((code (string-to-number status-line)))
-          (or (<= 100 code 199) (memql code '(204 304))))
+       ((memql status-code '(101 204 304))
         (when body
           (signal 'http-server-error
                   (list (format "A %s response cannot have a body" status-line)))))

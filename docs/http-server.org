@@ -183,7 +183,7 @@ Your request handler must respond with a plist with the following optional keys:
     :body BODY)
 #+end_src
 
-~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. If ~:status~ is omitted, the server responds with the ~:default-status~ configured in ~http-server-start~ (which defaults to ~OK~). See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
+~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. Interim 1xx statuses are not allowed, except =101 Switching Protocols= in responses from ~:on-upgrade~. If ~:status~ is omitted, the server responds with the ~:default-status~ configured in ~http-server-start~ (which defaults to ~OK~). See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
 
 ~:headers~ is an alist of ~(NAME . VALUE)~ pairs where NAME is a symbol and VALUE is a string, for example:
 
@@ -201,7 +201,7 @@ To send a field several times, set multiple entries. For example, set multiple c
     (Set-Cookie . "theme=dark; Path=/"))
 #+end_src
 
-http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one. Responses with status 1xx, 204 or 304 must have a ~nil~ or absent body and get neither =Content-Length= nor =Transfer-Encoding= headers.
+http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one. Responses with status 101, 204 or 304 must have a ~nil~ or absent body and get neither =Content-Length= nor =Transfer-Encoding= headers.
 
 ~:body~ is either a unibyte string or a function for asynchronous streaming. If you have a multibyte string, encode it first:
 
@@ -784,8 +784,9 @@ Not supported:
 
 - The CONNECT and TRACE methods. The server responds with =501 Not Implemented=.
 - Request targets in absolute-form, authority-form or asterisk-form, as these are only relevant for proxy servers, CONNECT and server-wide =OPTIONS *= requests.
+- Interim responses such as =103 Early Hints=.
 - Header field values outside the visible ASCII range, since non-ASCII header values are an HTTP/1.0 compatibility feature.
-- WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are silently ignored.
+- WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are ignored.
 
 * Index
 :PROPERTIES:

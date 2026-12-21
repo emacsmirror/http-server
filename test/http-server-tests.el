@@ -812,7 +812,7 @@ xyz\r
                                                  (substring (plist-get request :path) 1))))
                        :log-level 'trace)
     (with-raw-connection conn server
-      (dolist (status '("100" "204" "304"))
+      (dolist (status '("204" "304"))
         (let ((response (raw-response conn (format "GET /%s HTTP/1.1\r\nHost: localhost\r\n\r\n" status))))
           (should (string-prefix-p (concat "HTTP/1.1 " status " ") response))
           (should-not (raw-header response "Content-Length"))))
@@ -842,6 +842,21 @@ xyz\r
           (should (string-prefix-p
                    "HTTP/1.1 500 "
                    (raw-response conn (format "GET %s HTTP/1.1\r\nHost: localhost\r\n\r\n" path)))))))))
+
+(ert-deftest http-server-rejects-interim-responses ()
+  "A 1xx response would end the exchange before the final response."
+  (with-server server (http-server-start
+                       :on-request (lambda (request)
+                                     `(:status ,(string-to-number
+                                                 (substring (plist-get request :path) 1))))
+                       :log-level 'trace)
+    (with-request-errors-ignored
+      (with-raw-connection conn server
+        (dolist (status '("100" "101" "103"))
+          (should (string-prefix-p
+                   "HTTP/1.1 500 "
+                   (raw-response conn (format "GET /%s HTTP/1.1\r\nHost: localhost\r\n\r\n"
+                                              status)))))))))
 
 (ert-deftest http-server-receives-chunked-body-in-pieces ()
   (with-server server (http-server-start

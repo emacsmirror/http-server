@@ -326,8 +326,9 @@ Not supported:
 
 - The CONNECT and TRACE methods. The server responds with =501 Not Implemented=.
 - Request targets in absolute-form, authority-form or asterisk-form, as these are only relevant for proxy servers, CONNECT and server-wide =OPTIONS *= requests.
+- Interim responses such as =103 Early Hints=.
 - Header field values outside the visible ASCII range, since non-ASCII header values are an HTTP/1.0 compatibility feature.
-- WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are silently ignored.
+- WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are ignored.
 
 * Design Decisions
 
