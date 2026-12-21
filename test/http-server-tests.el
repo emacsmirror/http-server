@@ -1025,6 +1025,21 @@ xyz\r
               (should (raw-closed-p pending))
               (should-not (raw-closed-p other)))))))))
 
+(ert-deftest http-server-killing-log-buffer-closes-connections ()
+  (with-server server (http-server-start :on-request (lambda (_request) '(:status OK)))
+    (with-raw-connection conn server
+      (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+      (let ((kill-buffer-query-functions nil))
+        (kill-buffer (http-server-log-buffer server)))
+      (should-not (process-live-p server))
+      (should (raw-closed-p conn)))))
+
+(ert-deftest http-server-logs-why-server-stopped ()
+  (with-server server (http-server-start)
+    (delete-process server)
+    (with-current-buffer (http-server-log-buffer server)
+      (should (string-search "Server stopped: deleted" (buffer-string))))))
+
 (ert-deftest http-server-stop-kills-only-own-log-buffer ()
   (let ((server (http-server-start)))
     (http-server-stop server)

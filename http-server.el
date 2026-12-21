@@ -417,6 +417,7 @@ keep them as strings."
                   :coding 'binary
                   :filter #'http-server--request-filter
                   :log #'http-server--accept-connection
+                  :sentinel #'http-server--server-sentinel
                   :plist `( :known-methods ,known-methods
                             :known-headers ,known-headers
                             :unknown-header-function ,unknown-header-function
@@ -471,15 +472,29 @@ See Section 3.2.2 of RFC 3986."
 
 (defun http-server-stop (server)
   "Stop SERVER: Close the network socket, all connections and delete buffers."
+  ;; Close connections first for a graceful shutdown
+  (http-server--close-connections server)
   (delete-process server)
-  ;; Emacs keeps accepted connections open after deleting the server
-  (dolist (proc (process-list))
-    (when (eq (process-get proc :server) server)
-      (http-server--close-connection proc)))
   (when-let* (((process-get server :kill-log-buffer))
               (log-buffer (process-get server :log-buffer))
               ((buffer-live-p log-buffer)))
     (kill-buffer log-buffer)))
+
+(defun http-server--server-sentinel (server event)
+  "Log EVENT and close all connections to SERVER."
+  (unless (process-live-p server)
+    (http-server--log server
+      (info (format "Server stopped: %s" (string-trim event))))
+    ;; Emacs keeps accepted connections open after deleting the
+    ;; server, but shutting down the server should also close existing
+    ;; connections
+    (http-server--close-connections server)))
+
+(defun http-server--close-connections (server)
+  "Close all connections to SERVER."
+  (dolist (proc (process-list))
+    (when (eq (process-get proc :server) server)
+      (http-server--close-connection proc))))
 
 (defun http-server-on-abort (request function)
   "Call FUNCTION if REQUEST ends without a complete response.
