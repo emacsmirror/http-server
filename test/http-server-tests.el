@@ -209,7 +209,9 @@ Unlike curl, a raw connection exposes connection reuse and closing."
 
 (defun ignore-request-errors (process-request &rest args)
   "Call PROCESS-REQUEST with ARGS and ignore errors that would abort batch Emacs."
-  (ignore-errors (apply process-request args)))
+  (condition-case nil
+      (apply process-request args)
+    ((error quit) nil)))
 
 (defmacro with-request-errors-ignored (&rest body)
   "Execute BODY while ignoring errors that escape request processing."
@@ -970,6 +972,17 @@ xyz\r
           (should (string-prefix-p "HTTP/1.1 500" response))
           (should-not (raw-header response "Connection")))
         (should-not (raw-closed-p conn))
+        (should (string-prefix-p "HTTP/1.1 500"
+                                 (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))))))
+
+(ert-deftest http-server-responds-after-quit-in-handler ()
+  "A quit, e.g. from C-g, must not leave the client waiting forever."
+  (with-server server (http-server-start :on-request (lambda (_request) (signal 'quit nil))
+                                         :log-level 'trace)
+    (with-request-errors-ignored
+      (with-raw-connection conn server
+        (should (string-prefix-p "HTTP/1.1 500"
+                                 (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))
         (should (string-prefix-p "HTTP/1.1 500"
                                  (raw-response conn "GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")))))))
 

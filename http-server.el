@@ -695,8 +695,9 @@ until the current one has been processed."
              (eq (process-get proc :state) 'idle))
     (process-put proc :aborted-error nil)
     (handler-bind
-        ;; Last resort response in case an error interrupts request handling
-        ((error (lambda (err) (http-server--abort-response proc err))))
+        ;; Last resort response in case request handling gets
+        ;; interrupted by an error or keyboard-quit.
+        (((error quit) (lambda (err) (http-server--abort-response proc err))))
       (pcase (with-current-buffer (process-buffer proc)
                (http-server--parse-http-request))
         ('incomplete
@@ -1178,10 +1179,10 @@ other error aborts the response, see `http-server--abort-response'."
      ((not (eq (process-get proc :state) 'awaiting-response))
       (signal 'http-server-error
               (list (format "Cannot send-response to request %d twice." request-id))))))
-  ;; Asynchronous responses are potentially outside of the error handler in
-  ;; `http-server--process-request', so establish a new one
+  ;; Asynchronous responses are potentially outside of the error
+  ;; handler in `http-server--process-request', so establish a new one
   (handler-bind
-      ((error (lambda (err) (http-server--abort-response proc err))))
+      (((error quit) (lambda (err) (http-server--abort-response proc err))))
     (http-server--write-response proc response :upgrade upgrade)))
 
 (defconst http-server--status-line-regexp

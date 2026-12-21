@@ -30,6 +30,8 @@ If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronousl
 *** ~:server-name~ parameter for ~http-server-start~
 ~:server-name~ sets the host name or IP address in the URLs of ~http-server-url~, for example a DNS name for a server on =0.0.0.0=. It defaults to ~:host~ or, for symbolic hosts and addresses of all interfaces, to the loopback address.
 ** Fixed
+*** Respond after a quit in a request handler
+If a request handler or a response body function quits, e.g. because of =C-g=, the client now gets =500 Internal Server Error= instead of waiting forever for a response.
 *** Reachable URLs from ~http-server-url~
 For servers bound to all interfaces, such as ~"0.0.0.0"~, ~http-server-url~ now returns a URL with the loopback address unless ~:server-name~ is given. IPv6 addresses are enclosed in brackets and symbolic hosts such as ~'local~ give their address instead of =http://local:PORT=. Characters that are not allowed in a URL, such as spaces, are percent-encoded in PATH.
 *** UTF-8 in WebSocket text messages
