@@ -1025,6 +1025,15 @@ xyz\r
               (should (raw-closed-p pending))
               (should-not (raw-closed-p other)))))))))
 
+(ert-deftest http-server-stop-kills-only-own-log-buffer ()
+  (let ((server (http-server-start)))
+    (http-server-stop server)
+    (should-not (buffer-live-p (http-server-log-buffer server))))
+  (with-temp-buffer
+    (let ((log-buffer (current-buffer)))
+      (http-server-stop (http-server-start :log-buffer log-buffer))
+      (should (buffer-live-p log-buffer)))))
+
 ;;; Request order
 
 (ert-deftest http-server-answers-pipelined-requests-in-order ()

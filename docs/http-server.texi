@@ -156,7 +156,7 @@ LOG-BUFFER controls where log messages go. If not given@comma{} a buffer named @
 
 LOG-LEVEL sets the server log level and must be one of @code{trace}@comma{} @code{debug}@comma{} @code{info}@comma{} @code{warning}@comma{} @code{error} or @code{nil}. If it is @code{nil}@comma{} logging happens according to @code{http-server-log-level}.
 
-If KILL-LOG-BUFFER is @code{t} (the default)@comma{} the log buffer is killed when the server is stopped.
+If KILL-LOG-BUFFER is non-nil@comma{} @code{http-server-stop} kills the log buffer. It defaults to @code{t} for the automatically created log buffer and to @code{nil} when LOG-BUFFER is given. Killing the log buffer stops the server either way@comma{} because it is the buffer of the server process.
 
 If KILL-CONNECTION-BUFFERS is @code{t} (the default)@comma{} connection buffers are killed when connections close.
 
@@ -168,7 +168,7 @@ UNKNOWN-HEADER-FUNCTION is called as @code{(funcall UNKNOWN-HEADER-FUNCTION NAME
 @end defun
 
 @defun http-server-stop server
-Stop SERVER@. This closes the network socket and all client connections@comma{} including ones with responses in progress@comma{} and@comma{} if @code{:kill-log-buffer} was @code{t} at creation time@comma{} kills the log buffer.
+Stop SERVER@. This closes the network socket and all client connections@comma{} including ones with responses in progress@comma{} and@comma{} if @code{:kill-log-buffer} was non-nil at creation time@comma{} kills the log buffer.
 @end defun
 
 @menu

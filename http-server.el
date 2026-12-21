@@ -249,7 +249,7 @@ Useful for logging of long messages and binary blobs."
           on-upgrade
           (log-buffer nil log-buffer-given)
           log-level
-          (kill-log-buffer t)
+          (kill-log-buffer (not log-buffer-given))
           (kill-connection-buffers t)
           (default-status 'OK)
           extra-methods
@@ -351,7 +351,9 @@ logging.  LOG-LEVEL sets the server log level and must be one of
 \\='trace, \\='debug, \\='info, \\='warning, \\='error or nil.  If it is
 nil, logging happens according to `http-server-log-level'.
 
-If KILL-LOG-BUFFER is t, kill the log buffer when stopping the server.
+If KILL-LOG-BUFFER is non-nil, `http-server-stop' kills the log
+buffer.  It defaults to t for the automatically created log buffer and
+to nil for a given LOG-BUFFER.  Killing the log buffer stops the server.
 If KILL-CONNECTION-BUFFERS is t, kill connection buffers when
 connections are closed.
 

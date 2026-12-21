@@ -81,7 +81,7 @@ Stop it with:
 
   LOG-LEVEL sets the server log level and must be one of ~trace~, ~debug~, ~info~, ~warning~, ~error~ or ~nil~. If it is ~nil~, logging happens according to ~http-server-log-level~.
 
-  If KILL-LOG-BUFFER is ~t~ (the default), the log buffer is killed when the server is stopped.
+  If KILL-LOG-BUFFER is non-nil, ~http-server-stop~ kills the log buffer. It defaults to ~t~ for the automatically created log buffer and to ~nil~ when LOG-BUFFER is given. Killing the log buffer stops the server either way, because it is the buffer of the server process.
 
   If KILL-CONNECTION-BUFFERS is ~t~ (the default), connection buffers are killed when connections close.
 
@@ -93,7 +93,7 @@ Stop it with:
 
 - Function: http-server-stop server ::
 
-  Stop SERVER. This closes the network socket and all client connections, including ones with responses in progress, and, if ~:kill-log-buffer~ was ~t~ at creation time, kills the log buffer.
+  Stop SERVER. This closes the network socket and all client connections, including ones with responses in progress, and, if ~:kill-log-buffer~ was non-nil at creation time, kills the log buffer.
 
 ** Request Handlers
 #+cindex: request handlers
