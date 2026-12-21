@@ -1218,7 +1218,9 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
                            status
                          (gethash status (process-get proc :known-statuses)))))
       (unless status-line
-        (signal 'http-server-error (list (format "Unknown status %s" status))))
+        (signal 'http-server-error
+                (list (format "Unknown status %s. Pass a full status line such as \"418 I'm a teapot\" for non-standard status codes."
+                              status))))
       (http-server--validate-response-head status-line headers)
 
       ;; Validate body and add implied headers
