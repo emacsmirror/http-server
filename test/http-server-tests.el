@@ -538,7 +538,7 @@ xyz\r
 
 (ert-deftest http-server-parse-transfer-encoding-chunk-size-with-garbage ()
   "Anything but a chunk extension after the chunk size is rejected."
-  (dolist (ext '("x" " 5" " " "\t"))
+  (dolist (ext '("x" " 5" " " "\t" "\r" ";a\rb" ";a\nb" "\n"))
     (with-temp-buffer
       (insert "POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\n\r\n"
               "5" ext "\r\nhello\r\n0\r\n\r\n")
