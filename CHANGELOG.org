@@ -14,6 +14,8 @@ SEND-CHUNK now keeps the response open unless called with ~:last t~, which repla
 ~http-server-ws-on-upgrade~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
 *** Default response status is =200 OK=
 If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~.
+*** ~:unknown-headers~ is now ~:unknown-header-function~
+The ~:unknown-headers~ parameter of ~http-server-start~ was renamed to ~:unknown-header-function~ to bring it in line with common Emacs Lisp coding conventions.
 *** New dependency on ~cond-star~
 http-server now requires the [[https://elpa.gnu.org/packages/cond-star.html][cond-star]] package from GNU ELPA in version 1.1 or later. Version 1.0 is not sufficient, because the 1.0 on GNU ELPA is different from the 1.0 shipped with Emacs 31 and lacks its patches.
 ** Added

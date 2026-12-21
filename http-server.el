@@ -251,7 +251,7 @@ Useful for logging of long messages and binary blobs."
           (default-status 'OK)
           extra-methods
           extra-headers
-          (unknown-headers #'ignore))
+          (unknown-header-function #'ignore))
   "Start and return an HTTP server on HOST and PORT.
 
 NAME determines the process name for the server and client connections.
@@ -286,10 +286,10 @@ PATH and QUERY are the path and query components of the request target
 as raw, percent-encoded strings.  QUERY is nil if the target has no
 query.  HEADERS is an alist of (NAME . VALUE) header fields where NAME
 is a symbol such as \\='Content-Type or the return value of
-UNKNOWN-HEADERS for unknown headers and VALUE is a string.  A repeated
-header field produces multiple entries in arrival order.  BODY is a
-unibyte string without any decoding applied.  CONNECTION is the network
-connection to the client, see info node `(elisp)Network'.  ID
+UNKNOWN-HEADER-FUNCTION for unknown headers and VALUE is a string.  A
+repeated header field produces multiple entries in arrival order.  BODY
+is a unibyte string without any decoding applied.  CONNECTION is the
+network connection to the client, see info node `(elisp)Network'.  ID
 distinguishes multiple requests on the same persistent CONNECTION.  Use
 `http-server-decode-path' and `http-server-decode-query' to decode PATH
 and QUERY into path segments and query parameters, respectively.
@@ -356,12 +356,12 @@ listed in `http-server-methods' and `http-server-headers'.  To accept
 others, pass lists of method and header symbols as EXTRA-METHODS and
 EXTRA-HEADERS, respectively.
 
-UNKNOWN-HEADERS is called as (funcall UNKNOWN-HEADERS NAME) for each
-header not in `http-server-headers' or EXTRA-HEADERS, where NAME is the
-raw header name string.  It must return nil to drop the header or a
-symbol or string to use as the header name.  The default is #\\='ignore,
-which drops all unknown headers.  Use #\\='identity to keep them as
-strings."
+UNKNOWN-HEADER-FUNCTION is called as (funcall UNKNOWN-HEADER-FUNCTION
+NAME) for each header not in `http-server-headers' or EXTRA-HEADERS,
+where NAME is the raw header name string.  It must return nil to drop
+the header or a symbol or string to use as the header name.  The default
+is #\\='ignore, which drops all unknown headers.  Use #\\='identity to
+keep them as strings."
   (unless (or (null log-level) (memq log-level http-server--log-levels))
     (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
   (cl-check-type server-name (or null string))
@@ -413,7 +413,7 @@ strings."
                   :log #'http-server--accept-connection
                   :plist `( :known-methods ,known-methods
                             :known-headers ,known-headers
-                            :unknown-headers ,unknown-headers
+                            :unknown-header-function ,unknown-header-function
                             :known-statuses ,known-statuses
                             :on-request ,on-request
                             :on-upgrade ,on-upgrade
@@ -524,7 +524,7 @@ MESSAGE contains additional information."
                   (string-trim-right message))))
   (dolist (keyword '(:known-methods
                      :known-headers
-                     :unknown-headers
+                     :unknown-header-function
                      :known-statuses
                      :allowed-hosts
                      :on-request
@@ -1036,12 +1036,12 @@ Add the connection PROC to the request as an escape hatch."
   "Convert the names of known headers in the alist HEADERS to symbols.
 
 Unknown headers might be interned, kept or dropped, depending on the
-:unknown-headers of PROC."
+:unknown-header-function of PROC."
   (let ((known-headers (process-get proc :known-headers))
-        (unknown-headers (process-get proc :unknown-headers)))
+        (unknown-header-function (process-get proc :unknown-header-function)))
     (cl-loop for (name . value) in headers
              for key = (or (gethash (downcase name) known-headers)
-                           (funcall unknown-headers name))
+                           (funcall unknown-header-function name))
              when key collect (cons key value))))
 
 (defconst http-server--host-regexp

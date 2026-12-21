@@ -732,14 +732,14 @@ xyz\r
                             :status 200))
       (should-not (alist-get 'X-Custom (plist-get request :headers))))))
 
-(ert-deftest http-server-unknown-headers-identity ()
-  "Check that :unknown-headers #'identity keeps unknown headers as strings."
+(ert-deftest http-server-unknown-header-function-identity ()
+  "Check that :unknown-header-function #'identity keeps unknown headers as strings."
   (let (request)
     (with-server server (http-server-start :on-request
                                            (lambda (r)
                                              (setq request r)
                                              '(:status OK))
-                                           :unknown-headers #'identity
+                                           :unknown-header-function #'identity
                                            :log-level 'trace)
       (should (respond-with (plz-server 'get server "/"
                                         :headers '(("X-Custom-Header" . "yes")))
