@@ -32,9 +32,10 @@
 ;; fragmented messages.
 ;;
 ;; Public API:
-;;   `http-server-ws-send'   -- Send a text or binary message to a WebSocket client
-;;   `http-server-ws-ping'   -- Send a ping frame
-;;   `http-server-ws-close'  -- Initiate a clean close handshake
+;;   `http-server-ws-on-upgrade' -- Create an :on-upgrade handler
+;;   `http-server-ws-send'       -- Send a text or binary message
+;;   `http-server-ws-ping'       -- Send a ping frame
+;;   `http-server-ws-close'      -- Initiate a clean close handshake
 ;;
 ;; See RFC 6455 for the complete WebSocket specification.
 

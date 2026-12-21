@@ -90,7 +90,7 @@ http-server @emph{grants full power to the request handler}. You can write async
 @item
 http-server has @emph{great logging}. Each server gets its own log buffer where you can inspect network traffic at five log levels down to individual request bodies.
 @item
-http-server has @emph{no interactive functions@comma{} customizations@comma{} user-visible buffers@comma{} or global state}. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
+http-server has @emph{no commands@comma{} customization options or global state}. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
 @end enumerate
 
 Conceptually@comma{} http-server is similar to Rust's @uref{https://hyper.rs/, hyper} or Node.js' @uref{https://nodejs.org/api/http.html#http, HTTP module}. To be more precise@comma{} http-server
