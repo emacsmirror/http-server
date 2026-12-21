@@ -732,24 +732,20 @@ xyz\r
                             :status 200))
       (should-not (alist-get 'X-Custom (plist-get request :headers))))))
 
-(ert-deftest http-server-unknown-headers-function ()
-  "Check that :unknown-headers function can transform or drop headers."
+(ert-deftest http-server-unknown-headers-identity ()
+  "Check that :unknown-headers #'identity keeps unknown headers as strings."
   (let (request)
     (with-server server (http-server-start :on-request
                                            (lambda (r)
                                              (setq request r)
                                              '(:status OK))
-                                           :unknown-headers
-                                           (lambda (name)
-                                             (when (string-prefix-p "x-keep" (downcase name))
-                                               (intern name)))
+                                           :unknown-headers #'identity
                                            :log-level 'trace)
       (should (respond-with (plz-server 'get server "/"
-                                        :headers '(("X-Keep-This" . "yes")
-                                                   ("X-Drop-This" . "no")))
+                                        :headers '(("X-Custom-Header" . "yes")))
                             :status 200))
-      (should (equal (alist-get 'X-Keep-This (plist-get request :headers)) "yes"))
-      (should-not (alist-get 'X-Drop-This (plist-get request :headers))))))
+      (should (equal (assoc "X-Custom-Header" (plist-get request :headers))
+                     '("X-Custom-Header" . "yes"))))))
 
 (ert-deftest http-server-sends-async-body ()
   (with-server server (http-server-start

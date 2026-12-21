@@ -164,7 +164,7 @@ DEFAULT-STATUS is the status code used when the request handler returns a respon
 
 By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Unknown methods in a request are rejected with @samp{400 Bad Request}.
 
-UNKNOWN-HEADERS is called as @code{(funcall UNKNOWN-HEADERS NAME)} for each header not in @code{http-server-headers} or EXTRA-HEADERS@comma{} where NAME is the raw header name string. It must return @code{nil} to drop the header or a symbol to use as the header name. The default is @code{#'ignore}@comma{} which drops all unknown headers. Use @code{#'intern} to accept all headers using their original name as a symbol or @code{#'identity} to keep them as strings.
+UNKNOWN-HEADERS is called as @code{(funcall UNKNOWN-HEADERS NAME)} for each header not in @code{http-server-headers} or EXTRA-HEADERS@comma{} where NAME is the raw header name string. It must return @code{nil} to drop the header or a symbol or string to use as the header name. The default is @code{#'ignore}@comma{} which drops all unknown headers. Use @code{#'identity} to keep them as strings.
 @end defun
 
 @defun http-server-stop server
@@ -243,7 +243,7 @@ Decode the raw request PATH into a list of segments. Split PATH at each @samp{/}
 Decode the raw request QUERY into an alist of @code{(NAME . VALUE)}. Decode QUERY as @samp{application/x-www-form-urlencoded}: split it at @samp{&}@comma{} split each segment at the first @samp{=}@comma{} and decode both parts from percent-encoded UTF-8 after replacing @samp{+} with a space. A parameter without @samp{=} has the value @code{""}. The alist has the parameters in the same order as in QUERY and repeated parameters produce multiple entries. For example@comma{} @code{"a=1%262&b=x+y&b"} decodes to @code{(("a" . "1&2") ("b" . "x y") ("b" . ""))}. QUERY may be @code{nil}. Signals @code{http-server-bad-request} if a name or value is not valid UTF-8@comma{} see @ref{Errors in Request Handlers}.
 @end defun
 
-@code{:headers} is an alist of header fields where each element is @code{(NAME . VALUE)}. NAME is a symbol with the canonical capitalization@comma{} such as @code{Content-Type}@comma{} @code{Accept} or @code{Host}. VALUE is a string. By default@comma{} only header field names listed in @code{http-server-headers} (or passed as @code{:extra-headers} to @code{http-server-start}) are included; unknown headers are silently dropped. See @code{:unknown-headers} in @code{http-server-start} for other strategies.
+@code{:headers} is an alist of header fields where each element is @code{(NAME . VALUE)}. NAME is a symbol with the canonical capitalization@comma{} such as @code{Content-Type}@comma{} @code{Accept} or @code{Host}@comma{} or the return value of @code{:unknown-headers} for unknown headers. VALUE is a string. By default@comma{} only header field names listed in @code{http-server-headers} (or passed as @code{:extra-headers} to @code{http-server-start}) are included; unknown headers are silently dropped. See @code{:unknown-headers} in @code{http-server-start} for other strategies.
 
 @code{:body} is the raw message body as a unibyte string@comma{} or @code{nil} if the request has no body. http-server does not decode the body in any way -- it gives you the bytes exactly as they arrived. If you expect a UTF-8 encoded body@comma{} decode it yourself:
 

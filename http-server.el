@@ -285,7 +285,8 @@ METHOD is the request method as a symbol such as \\='GET or \\='POST.
 PATH and QUERY are the path and query components of the request target
 as raw, percent-encoded strings.  QUERY is nil if the target has no
 query.  HEADERS is an alist of (NAME . VALUE) header fields where NAME
-is a symbol such as \\='Content-Type and VALUE is a string.  BODY is a
+is a symbol such as \\='Content-Type or the return value of
+UNKNOWN-HEADERS for unknown headers and VALUE is a string.  BODY is a
 unibyte string without any decoding applied.  CONNECTION is the network
 connection to the client, see info node `(elisp)Network'.  ID
 distinguishes multiple requests on the same persistent CONNECTION.  Use
@@ -356,9 +357,8 @@ EXTRA-HEADERS, respectively.
 UNKNOWN-HEADERS is called as (funcall UNKNOWN-HEADERS NAME) for each
 header not in `http-server-headers' or EXTRA-HEADERS, where NAME is the
 raw header name string.  It must return nil to drop the header or a
-symbol to use as the header name.  The default is #\\='ignore, which
-drops all unknown headers.  Use #\\='intern to accept all headers using
-their original name as a symbol or #\\='identity to keep them as
+symbol or string to use as the header name.  The default is #\\='ignore,
+which drops all unknown headers.  Use #\\='identity to keep them as
 strings."
   (unless (or (null log-level) (memq log-level http-server-log-levels))
     (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
