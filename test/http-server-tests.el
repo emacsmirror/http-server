@@ -141,21 +141,6 @@ STATUS, HEADERS, or BODY, or nil if all checked fields match."
        (prog1 (progn ,@body)
          (should (< (- (float-time) ,start) ,seconds))))))
 
-(defun hst-ignore-request-errors (process-request &rest args)
-  "Call PROCESS-REQUEST with ARGS and ignore errors that would abort batch Emacs."
-  (condition-case nil
-      (apply process-request args)
-    ((error quit) nil)))
-
-(defmacro hst-with-request-errors-ignored (&rest body)
-  "Execute BODY while ignoring errors that escape request processing."
-  (declare (indent 0) (debug (body)))
-  `(unwind-protect
-       (progn
-         (advice-add 'http-server--process-request :around #'hst-ignore-request-errors)
-         ,@body)
-     (advice-remove 'http-server--process-request #'hst-ignore-request-errors)))
-
 ;;; Request parsing
 
 (ert-deftest http-server-parse-a-get-request ()
@@ -584,9 +569,8 @@ xyz\r
                             (lambda (request _send-response)
                               (http-server-decode-path (plist-get request :path)))))
     (hst-with-server server (hst-start :on-request on-request)
-      (hst-with-request-errors-ignored
-        (hst-with-raw-connection conn server
-          (should (= (hst-raw-status (hst-raw-get conn "/%FF")) 400)))))))
+      (hst-with-raw-connection conn server
+        (should (= (hst-raw-status (hst-raw-get conn "/%FF")) 400))))))
 
 (ert-deftest http-server-accepts-extra-headers ()
   "Check that the server passes extra headers to the :on-request handler."
@@ -723,12 +707,11 @@ xyz\r
                                ("/function" `(:status Not-Modified
                                                       :body ,(lambda (send-chunk)
                                                                (funcall send-chunk "x" :last t)))))))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (should (= (hst-raw-status (hst-raw-get conn "/none")) 204))
-        ;; Any body is an error, even an empty one
-        (dolist (path '("/string" "/function"))
-          (should (= (hst-raw-status (hst-raw-get conn path)) 500)))))))
+    (hst-with-raw-connection conn server
+      (should (= (hst-raw-status (hst-raw-get conn "/none")) 204))
+      ;; Any body is an error, even an empty one
+      (dolist (path '("/string" "/function"))
+        (should (= (hst-raw-status (hst-raw-get conn path)) 500))))))
 
 (ert-deftest http-server-rejects-framing-headers ()
   "The server frames the body, so handler framing headers would conflict."
@@ -738,10 +721,9 @@ xyz\r
                              (pcase (plist-get request :path)
                                ("/content-length" '(:headers ((Content-Length . "1")) :body "x"))
                                ("/transfer-encoding" '(:headers ((Transfer-Encoding . "chunked")))))))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (dolist (path '("/content-length" "/transfer-encoding"))
-          (should (= (hst-raw-status (hst-raw-get conn path)) 500)))))))
+    (hst-with-raw-connection conn server
+      (dolist (path '("/content-length" "/transfer-encoding"))
+        (should (= (hst-raw-status (hst-raw-get conn path)) 500))))))
 
 (ert-deftest http-server-response-header-names ()
   "Like in requests, strings naming known headers become canonical symbols."
@@ -754,15 +736,14 @@ xyz\r
                                ("/framing-string" '(:headers (("content-length" . "1")) :body "x"))
                                ("/unknown-symbol" '(:headers ((X-Custom . "1"))))
                                ("/unknown-string" '(:headers (("X-Custom" . "1")))))))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (dolist (path '("/lowercase" "/framing-string" "/unknown-symbol"))
-          (should (= (hst-raw-status (hst-raw-get conn path)) 500)))
-        ;; Replaces the automatic Date header and uses the canonical spelling
-        (let ((response (hst-raw-get conn "/known-string")))
-          (should (equal (hst-raw-header response "Date") '("Thu, 01 Jan 1970 00:00:00 GMT")))
-          (should (string-search "\r\nDate: " response)))
-        (should (equal (hst-raw-header (hst-raw-get conn "/unknown-string") "X-Custom") '("1"))))))
+    (hst-with-raw-connection conn server
+      (dolist (path '("/lowercase" "/framing-string" "/unknown-symbol"))
+        (should (= (hst-raw-status (hst-raw-get conn path)) 500)))
+      ;; Replaces the automatic Date header and uses the canonical spelling
+      (let ((response (hst-raw-get conn "/known-string")))
+        (should (equal (hst-raw-header response "Date") '("Thu, 01 Jan 1970 00:00:00 GMT")))
+        (should (string-search "\r\nDate: " response)))
+      (should (equal (hst-raw-header (hst-raw-get conn "/unknown-string") "X-Custom") '("1")))))
   (hst-with-server server (hst-start :on-request (lambda (_request) '(:headers ((X-Custom . "1"))))
                                      :extra-headers '(X-Custom))
     (hst-with-raw-connection conn server
@@ -782,10 +763,9 @@ xyz\r
                            :on-request (lambda (request)
                                          `(:status ,(string-to-number
                                                      (substring (plist-get request :path) 1)))))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (dolist (status '(100 101 103))
-          (should (= (hst-raw-status (hst-raw-get conn (format "/%d" status))) 500)))))))
+    (hst-with-raw-connection conn server
+      (dolist (status '(100 101 103))
+        (should (= (hst-raw-status (hst-raw-get conn (format "/%d" status))) 500))))))
 
 (ert-deftest http-server-receives-chunked-body-in-pieces ()
   (hst-with-server server (hst-start
@@ -878,34 +858,58 @@ xyz\r
 
 (ert-deftest http-server-keeps-connection-alive-after-handler-error ()
   (hst-with-server server (hst-start :on-request (lambda (_request) (error "Boom")))
-    (hst-with-request-errors-ignored
+    (hst-with-raw-connection conn server
+      (let ((response (hst-raw-get conn "/")))
+        (should (= (hst-raw-status response) 500))
+        (should-not (hst-raw-header response "Connection")))
+      (should (= (hst-raw-status (hst-raw-get conn "/")) 500)))))
+
+(ert-deftest http-server-handler-errors-enter-debugger ()
+  "Handler errors stay debuggable even though they do not leave the filter."
+  (let (debugger-args)
+    (hst-with-server server (hst-start :on-request (lambda (_request) (error "Boom")))
       (hst-with-raw-connection conn server
-        (let ((response (hst-raw-get conn "/")))
-          (should (= (hst-raw-status response) 500))
-          (should-not (hst-raw-header response "Connection")))
-        (should (= (hst-raw-status (hst-raw-get conn "/")) 500))))))
+        (let ((debug-on-error t)
+              (debugger (lambda (&rest args) (setq debugger-args args))))
+          (should (= (hst-raw-status (hst-raw-get conn "/")) 500)))
+        (should (equal debugger-args '(error (error "Boom"))))))))
+
+(ert-deftest http-server-logs-backtrace-of-handler-error ()
+  (dolist (case '((debug . t) (info . nil)))
+    (hst-with-server server (hst-start :on-request (lambda (_request) (error "Boom"))
+                                       :log-level (car case))
+      (hst-with-raw-connection conn server
+        (hst-raw-get conn "/")
+        (with-current-buffer (http-server-log-buffer server)
+          (should (string-search "| Boom" (buffer-string)))
+          (should (eq (and (string-search "error(\"Boom\")" (buffer-string)) t)
+                      (cdr case))))))))
 
 (ert-deftest http-server-responds-after-quit-in-handler ()
   "A quit, e.g. from C-g, must not leave the client waiting forever."
-  (hst-with-server server (hst-start :on-request (lambda (_request) (signal 'quit nil)))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (should (= (hst-raw-status (hst-raw-get conn "/")) 500))
-        ;; The connection is still usable
-        (should (= (hst-raw-status (hst-raw-get conn "/")) 500))))))
+  (let ((process-request (symbol-function 'http-server--process-request)))
+    ;; Quits propagate out of the process filter, which would exit batch Emacs
+    (cl-letf (((symbol-function 'http-server--process-request)
+               (lambda (proc)
+                 (condition-case nil
+                     (funcall process-request proc)
+                   (quit nil)))))
+      (hst-with-server server (hst-start :on-request (lambda (_request) (signal 'quit nil)))
+        (hst-with-raw-connection conn server
+          (should (= (hst-raw-status (hst-raw-get conn "/")) 500))
+          ;; The connection is still usable
+          (should (= (hst-raw-status (hst-raw-get conn "/")) 500)))))))
 
 (ert-deftest http-server-keeps-connection-alive-after-invalid-async-response ()
-  "An error in SEND-RESPONSE inside of the request filter is handled once."
+  "An invalid response gets a 500 and leaves the connection usable."
   (hst-with-server server (hst-start
                            :on-request (lambda (_request send-response)
                                          (funcall send-response '(:status 999))))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (let ((response (hst-raw-get conn "/")))
-          (should (= (hst-raw-status response) 500))
-          (should-not (hst-raw-header response "Connection")))
-        ;; Handling the error twice would have closed the connection
-        (should (= (hst-raw-status (hst-raw-get conn "/")) 500))))))
+    (hst-with-raw-connection conn server
+      (let ((response (hst-raw-get conn "/")))
+        (should (= (hst-raw-status response) 500))
+        (should-not (hst-raw-header response "Connection")))
+      (should (= (hst-raw-status (hst-raw-get conn "/")) 500)))))
 
 (ert-deftest http-server-closes-connection-on-error-after-headers ()
   (hst-with-server server (hst-start
@@ -914,12 +918,11 @@ xyz\r
                                             :body ,(lambda (send-chunk)
                                                      (funcall send-chunk "a")
                                                      (error "Boom")))))
-    (hst-with-request-errors-ignored
-      (hst-with-raw-connection conn server
-        (process-send-string conn (hst-raw-request "GET" "/"))
-        (should (hst-raw-closed-p conn))
-        ;; No error response must be injected into the chunked body
-        (should (equal (hst-raw-body (hst-raw-received conn 0)) "1\r\na\r\n"))))))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-raw-request "GET" "/"))
+      (should (hst-raw-closed-p conn))
+      ;; No error response must be injected into the chunked body
+      (should (equal (hst-raw-body (hst-raw-received conn 0)) "1\r\na\r\n")))))
 
 (ert-deftest http-server-stop-closes-connections ()
   (let (send-response)
@@ -968,18 +971,24 @@ xyz\r
 
 (ert-deftest http-server-keeps-connection-alive-after-second-send-response ()
   "A handler error after the response does not drop pipelined requests."
-  (hst-with-server server (hst-start
-                           :on-request (lambda (request send-response)
-                                         (let ((path (plist-get request :path)))
-                                           (funcall send-response `(:status OK :body ,path))
-                                           (when (equal path "/a")
-                                             (funcall send-response '(:status OK :body "twice"))))))
-    (hst-with-request-errors-ignored
+  (let (handler-error)
+    (hst-with-server server (hst-start
+                             :on-request (lambda (request send-response)
+                                           (let ((path (plist-get request :path)))
+                                             (funcall send-response `(:status OK :body ,path))
+                                             (when (equal path "/a")
+                                               ;; Record the error but let it leave the handler
+                                               (handler-bind
+                                                   ((error (lambda (err) (setq handler-error err))))
+                                                 (funcall send-response
+                                                          '(:status OK :body "twice")))))))
       (hst-with-raw-connection conn server
         (process-send-string conn (concat (hst-raw-request "GET" "/a")
                                           (hst-raw-request "GET" "/b")))
         (should (equal (hst-raw-body (hst-raw-read-response conn)) "/a"))
-        (should (equal (hst-raw-body (hst-raw-read-response conn)) "/b"))))))
+        (should (equal (hst-raw-body (hst-raw-read-response conn)) "/b"))
+        (should (equal handler-error
+                       '(http-server-error "Cannot send-response to request 1 twice.")))))))
 
 (ert-deftest http-server-handler-error-does-not-abort-next-request ()
   "An error in a handler that already responded leaves the next request alone."
@@ -992,15 +1001,14 @@ xyz\r
                                              ;; Handle /b while the handler of /a is still running
                                              (hst-wait-for send-b)
                                              (error "Boom"))))
-      (hst-with-request-errors-ignored
-        (hst-with-raw-connection conn server
-          (process-send-string conn (concat (hst-raw-request "GET" "/a")
-                                            (hst-raw-request "GET" "/b")))
-          (should (equal (hst-raw-body (hst-raw-read-response conn)) "/a"))
-          (hst-wait-for send-b)
-          (should (equal (hst-raw-received conn) ""))
-          (funcall send-b '(:status OK :body "/b"))
-          (should (equal (hst-raw-body (hst-raw-read-response conn)) "/b")))))))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (concat (hst-raw-request "GET" "/a")
+                                          (hst-raw-request "GET" "/b")))
+        (should (equal (hst-raw-body (hst-raw-read-response conn)) "/a"))
+        (hst-wait-for send-b)
+        (should (equal (hst-raw-received conn) ""))
+        (funcall send-b '(:status OK :body "/b"))
+        (should (equal (hst-raw-body (hst-raw-read-response conn)) "/b"))))))
 
 ;;; Request order
 
@@ -1307,12 +1315,11 @@ They run in order of registration, even if one of them fails."
     (hst-with-server server (hst-start
                              :on-request (lambda (request)
                                            (cdr (assoc (plist-get request :path) responses))))
-      (hst-with-request-errors-ignored
-        (hst-with-raw-connection conn server
-          (dolist (path (mapcar #'car responses))
-            (let ((response (hst-raw-get conn path)))
-              (should (= (hst-raw-status response) 500))
-              (should-not (string-match-p "evil" response)))))))))
+      (hst-with-raw-connection conn server
+        (dolist (path (mapcar #'car responses))
+          (let ((response (hst-raw-get conn path)))
+            (should (= (hst-raw-status response) 500))
+            (should-not (string-match-p "evil" response))))))))
 
 (ert-deftest http-server-accepts-status-without-reason-phrase ()
   (hst-with-server server (hst-start

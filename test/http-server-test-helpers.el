@@ -44,7 +44,11 @@
 (defun hst-start (&rest args)
   "Start a server with ARGS for `http-server-start' that logs at trace level.
 
-ARGS can override :log-level."
+ARGS can override :log-level.
+
+Do not use `should' in handlers, because the server catches their errors
+and the test would pass regardless.  Store values in variables instead
+and check them in the test body."
   ;; Log at trace level to exercise all logging code in tests
   (apply #'http-server-start (append args '(:log-level trace))))
 

@@ -373,29 +373,37 @@ Server frames are NOT masked per RFC 6455 §5.1."
 
 ;;; §6: Sending and Receiving Data
 
+(defun http-server-ws--handle-error (proc err)
+  "Log error ERR in the filter or sentinel of PROC and fail the connection."
+  (http-server--log proc
+    (error (format "WebSocket error: %s"
+                   (http-server--log-escape (error-message-string err))))
+    (debug (concat "Backtrace:\n"
+                   (http-server--log-backtrace 'http-server-ws--handle-error))))
+  (ignore-errors
+    (http-server-ws--fail proc 1011 "Internal error")))
+
 (defun http-server-ws--filter (proc chunk)
   "Process filter for WebSocket connections on PROC, receiving CHUNK."
-  (handler-bind
-      ((error
-        (lambda (err)
-          (http-server--log proc
-            (error (format "WebSocket filter error: %s"
-                           (http-server--log-escape (error-message-string err)))))
-          (ignore-errors
-            (http-server-ws--fail proc 1011 "Internal error")))))
+  (condition-case nil
+      (handler-bind
+          ((error (lambda (err) (http-server-ws--handle-error proc err))))
 
-    (http-server--log proc
-      (debug (format "WS chunk received: %d bytes" (length chunk))))
+        (http-server--log proc
+          (debug (format "WS chunk received: %d bytes" (length chunk))))
 
-    ;; Append chunk to the connection buffer at the process mark
-    (when-let* ((buffer (process-buffer proc))
-                ((buffer-live-p buffer)))
-      (with-current-buffer buffer
-        (goto-char (process-mark proc))
-        (insert chunk)
-        (set-marker (process-mark proc) (point))))
+        ;; Append chunk to the connection buffer at the process mark
+        (when-let* ((buffer (process-buffer proc))
+                    ((buffer-live-p buffer)))
+          (with-current-buffer buffer
+            (goto-char (process-mark proc))
+            (insert chunk)
+            (set-marker (process-mark proc) (point))))
 
-    (http-server-ws--process-frames proc)))
+        (http-server-ws--process-frames proc))
+    ;; Stop errors from escaping a server running in the background
+    ;; unless `debug-on-error'
+    ((debug error) nil)))
 
 (defun http-server-ws--receiving-p (proc)
   "Return non-nil if frames from PROC should still be processed."
@@ -601,18 +609,24 @@ nothing if the connection is already closed."
 Called when the underlying TCP connection closes or errors.  Unless the
 connection is already closed, it closed without a close frame from the
 client, so call :on-close with code 1006 (abnormal closure)."
-  (unless (string-prefix-p "open" event)
-    (http-server--log proc
-      (trace (format "Process event: %s" (string-trim event))))
-    (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
-      ;; RFC 6455 §7.1.5: Without a close frame from the client, the
-      ;; close code is 1006, even if the server has sent a close frame
-      (http-server--log proc
-        (info (if (process-get proc :closed-by-server)
-                  ;; For example `http-server-stop'
-                  "Connection closed by the server without closing handshake (1006)"
-                "Abnormal closure (1006)"))))
-    (http-server-ws--finish proc 1006 "")))
+  (condition-case nil
+      (handler-bind
+          ((error (lambda (err) (http-server-ws--handle-error proc err))))
+        (unless (string-prefix-p "open" event)
+          (http-server--log proc
+            (trace (format "Process event: %s" (string-trim event))))
+          (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
+            ;; RFC 6455 §7.1.5: Without a close frame from the client, the
+            ;; close code is 1006, even if the server has sent a close frame
+            (http-server--log proc
+              (info (if (process-get proc :closed-by-server)
+                        ;; For example `http-server-stop'
+                        "Connection closed by the server without closing handshake (1006)"
+                      "Abnormal closure (1006)"))))
+          (http-server-ws--finish proc 1006 "")))
+    ;; Stop errors from escaping a server running in the background
+    ;; unless `debug-on-error'
+    ((debug error) nil)))
 
 ;;; Public API
 

@@ -34,6 +34,8 @@ If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronousl
 *** ~:server-name~ parameter for ~http-server-start~
 ~:server-name~ sets the host name or IP address in the URLs of ~http-server-url~, for example a DNS name for a server on =0.0.0.0=. It defaults to ~:host~ or, for symbolic hosts and addresses of all interfaces, to the loopback address.
 ** Fixed
+*** Handler errors no longer interrupt Emacs
+Errors in request handlers and WebSocket callbacks are now only logged to the log buffer after the server has handled them. Previously, they also escaped the process filter, which showed "error in process filter" and paused Emacs or exited it in batch mode. Set ~debug-on-error~ to debug them or log level ~debug~ to log their backtraces.
 *** Multibyte bodies are sent as UTF-8
 A multibyte string as ~:body~ or SEND-CHUNK argument is now encoded as UTF-8 instead of signaling an error. Unibyte strings are still sent as-is.
 *** Respond after a quit in a request handler

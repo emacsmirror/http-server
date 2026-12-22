@@ -37,6 +37,7 @@
 
 ;;; Code:
 
+(require 'backtrace)
 (require 'cl-lib)
 (require 'cond-star)
 (require 'rx)
@@ -238,6 +239,18 @@ Useful for logging of long messages and binary blobs."
   "Prepend PREFIX to the lines of STR."
   (concat prefix (replace-regexp-in-string "\n" (concat "\n" prefix) str)))
 
+(defun http-server--log-backtrace (handler)
+  "Format the backtrace of an error for logging.
+
+HANDLER is the symbol of the currently running function that a
+`handler-bind' lambda has called to handle the error."
+  (http-server--prefix-lines
+   "| "
+   (http-server--log-escape
+    (string-trim-right
+     ;; Drop HANDLER and the lambda
+     (backtrace-to-string (nthcdr 2 (backtrace-get-frames handler)))))))
+
 ;;; Server life cycle
 
 (cl-defstruct (http-server--exchange (:constructor http-server--make-exchange))
@@ -329,8 +342,10 @@ is not sent and a BODY function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
-Internal Server Error for everything else.  Signals from asynchronous
-callbacks must be handled by the asynchronous request handler.
+Internal Server Error for everything else.  The error is only logged to
+the log buffer, with a backtrace at log level `debug', unless
+`debug-on-error' is non-nil.  Signals from asynchronous callbacks must
+be handled by the asynchronous request handler.
 
 After a response, the connection stays open for further requests
 unless the request or response has a Connection: close header, the
@@ -706,7 +721,9 @@ request."
           (error (format "Error during request handling:\n%s"
                          (http-server--prefix-lines
                           "| "
-                          (http-server--log-fill (error-message-string err)))))))
+                          (http-server--log-fill (error-message-string err)))))
+          (debug (concat "Backtrace:\n"
+                         (http-server--log-backtrace 'http-server--handle-error)))))
       (unless (and request-id (http-server--response-complete-p proc request-id))
         (http-server--abort-response
          proc (if bad-request 'Bad-Request 'Internal-Server-Error))))))
@@ -733,95 +750,99 @@ until the current one has been processed."
              (eq (process-get proc :state) 'idle))
     (process-put proc :handled-error nil)
     (let (request-id)
-      (handler-bind
-          ;; Last resort response in case request handling gets
-          ;; interrupted by an error or keyboard-quit.
-          (((error quit) (lambda (err) (http-server--handle-error proc request-id err))))
-        (pcase (with-current-buffer (process-buffer proc)
-                 (http-server--parse-http-request))
-          ('incomplete
-           (http-server--log proc (trace "Request incomplete")))
+      (condition-case nil
+          (handler-bind
+              ;; Last resort response in case request handling gets
+              ;; interrupted by an error or keyboard-quit.
+              (((error quit) (lambda (err) (http-server--handle-error proc request-id err))))
+            (pcase (with-current-buffer (process-buffer proc)
+                     (http-server--parse-http-request))
+              ('incomplete
+               (http-server--log proc (trace "Request incomplete")))
 
-          ;; Parsing failed
-          (`(,(and status (pred (not keywordp))) . ,context)
-           (http-server--log proc
-             (debug (format "Request parsing failed: %s" context))
-             (trace (with-current-buffer (process-buffer proc)
-                      (http-server--log-fill (http-server--log-escape (buffer-string))))))
-           ;; We cannot know where the next request would start
-           (http-server--send-response
-            proc (setq request-id (http-server--begin-response proc nil t))
-            `(:status ,status)))
+              ;; Parsing failed
+              (`(,(and status (pred (not keywordp))) . ,context)
+               (http-server--log proc
+                 (debug (format "Request parsing failed: %s" context))
+                 (trace (with-current-buffer (process-buffer proc)
+                          (http-server--log-fill (http-server--log-escape (buffer-string))))))
+               ;; We cannot know where the next request would start
+               (http-server--send-response
+                proc (setq request-id (http-server--begin-response proc nil t))
+                `(:status ,status)))
 
-          ;; Parsing succeeded
-          (raw-request
-           (http-server--log proc
-             (info
-              (format "> %s %s"
-                      (plist-get raw-request :method)
-                      (http-server--log-escape (plist-get raw-request :target))))
-             (debug
-              (http-server--prefix-lines
-               "> "
-               (mapconcat (lambda (header) (format "%s: %s" (car header) (cdr header)))
-                          (plist-get raw-request :headers) "\n")))
-             (trace
-              (if-let* ((body (plist-get raw-request :body)))
+              ;; Parsing succeeded
+              (raw-request
+               (http-server--log proc
+                 (info
+                  (format "> %s %s"
+                          (plist-get raw-request :method)
+                          (http-server--log-escape (plist-get raw-request :target))))
+                 (debug
                   (http-server--prefix-lines
                    "> "
-                   (concat "\n"
-                           (http-server--log-fill (http-server--log-escape body))))
-                "No message body")))
-           ;; Delete request bytes from buffer to prepare parsing
-           ;; pipelined requests or upgraded connection data
-           (with-current-buffer (process-buffer proc)
-             (delete-region (point-min) (point))
-             (set-marker (process-mark proc) (point-max)))
-           (pcase (http-server--structure-request proc raw-request)
-             ;; Structuring failed
-             (`(,(and status (pred (not keywordp))) . ,context)
-              (http-server--log proc
-                (debug (format "Could not decode request: %s" context)))
-              ;; Reject invalid or disallowed requests
-              (http-server--send-response
-               proc (setq request-id (http-server--begin-response proc nil t))
-               `(:status ,status)))
+                   (mapconcat (lambda (header) (format "%s: %s" (car header) (cdr header)))
+                              (plist-get raw-request :headers) "\n")))
+                 (trace
+                  (if-let* ((body (plist-get raw-request :body)))
+                      (http-server--prefix-lines
+                       "> "
+                       (concat "\n"
+                               (http-server--log-fill (http-server--log-escape body))))
+                    "No message body")))
+               ;; Delete request bytes from buffer to prepare parsing
+               ;; pipelined requests or upgraded connection data
+               (with-current-buffer (process-buffer proc)
+                 (delete-region (point-min) (point))
+                 (set-marker (process-mark proc) (point-max)))
+               (pcase (http-server--structure-request proc raw-request)
+                 ;; Structuring failed
+                 (`(,(and status (pred (not keywordp))) . ,context)
+                  (http-server--log proc
+                    (debug (format "Could not decode request: %s" context)))
+                  ;; Reject invalid or disallowed requests
+                  (http-server--send-response
+                   proc (setq request-id (http-server--begin-response proc nil t))
+                   `(:status ,status)))
 
-             ;; Structuring succeeded
-             (request
-              (setq request-id (http-server--begin-response
-                                proc request (http-server--connection-close-p
-                                              (plist-get request :headers))))
-              (cond*
-               ((bind* (on-upgrade (process-get proc :on-upgrade))
-                       (on-request (process-get proc :on-request))))
-               ;; Any request could be an Upgrade request, so check that first
-               ((and on-upgrade (alist-get 'Upgrade (plist-get request :headers)))
-                (funcall on-upgrade proc request
-                         (lambda (response)
-                           (http-server--send-response
-                            proc request-id response
-                            :upgrade (pcase (plist-get response :status)
-                                       (101 t)
-                                       ('Switching-Protocols t)
-                                       ((and (pred stringp)
-                                             (pred (string-prefix-p "101 "))) t))))))
-               (on-request
-                (pcase (func-arity on-request)
-                  (`(1 . 1)
-                   (http-server--send-response
-                    proc request-id (funcall on-request request)))
-                  (`(2 . 2)
-                   (funcall on-request
-                            request
-                            (lambda (response)
-                              (http-server--send-response proc request-id response))))
-                  (arity
-                   (signal 'http-server-error
-                           `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
-                             "but accepts " ,arity)))))
-               (t
-                (http-server--send-response proc request-id '(:status Not-Found))))))))))))
+                 ;; Structuring succeeded
+                 (request
+                  (setq request-id (http-server--begin-response
+                                    proc request (http-server--connection-close-p
+                                                  (plist-get request :headers))))
+                  (cond*
+                   ((bind* (on-upgrade (process-get proc :on-upgrade))
+                           (on-request (process-get proc :on-request))))
+                   ;; Any request could be an Upgrade request, so check that first
+                   ((and on-upgrade (alist-get 'Upgrade (plist-get request :headers)))
+                    (funcall on-upgrade proc request
+                             (lambda (response)
+                               (http-server--send-response
+                                proc request-id response
+                                :upgrade (pcase (plist-get response :status)
+                                           (101 t)
+                                           ('Switching-Protocols t)
+                                           ((and (pred stringp)
+                                                 (pred (string-prefix-p "101 "))) t))))))
+                   (on-request
+                    (pcase (func-arity on-request)
+                      (`(1 . 1)
+                       (http-server--send-response
+                        proc request-id (funcall on-request request)))
+                      (`(2 . 2)
+                       (funcall on-request
+                                request
+                                (lambda (response)
+                                  (http-server--send-response proc request-id response))))
+                      (arity
+                       (signal 'http-server-error
+                               `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
+                                 "but accepts " ,arity)))))
+                   (t
+                    (http-server--send-response proc request-id '(:status Not-Found)))))))))
+        ;; Stop errors from escaping a server running in the
+        ;; background unless `debug-on-error'
+        ((debug error) nil)))))
 
 (defun http-server--request-sentinel (proc event)
   "Handle PROC receiving an EVENT."

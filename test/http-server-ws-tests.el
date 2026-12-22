@@ -672,6 +672,42 @@ rejected request reaches the handler or gets a status other than 403."
 
 ;;; Closing and failing connections
 
+(ert-deftest http-server-ws-fails-on-callback-error ()
+  "An error in a callback fails only its connection and does not leave the filter."
+  (hst-with-server server
+      (hst-start :on-upgrade (http-server-ws-on-upgrade
+                              (lambda (_request)
+                                (list :on-message (lambda (&rest _) (error "Boom"))))))
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (process-send-string conn (hst-ws-client-frame #x1 "a"))
+      (hst-ws-await-closed conn)
+      ;; Close frame with code 1011
+      (should (string-prefix-p (unibyte-string #x03 #xf3)
+                               (substring (hst-raw-received conn 0) 2)))
+      ;; Logged with a backtrace
+      (with-current-buffer (http-server-log-buffer server)
+        (should (string-search "error(\"Boom\")" (buffer-string)))))))
+
+(ert-deftest http-server-ws-on-close-error-after-disconnect ()
+  "An error in :on-close after a client disconnect does not leave the sentinel."
+  (let (closed)
+    (hst-with-server server
+        (hst-start :on-upgrade (http-server-ws-on-upgrade
+                                (lambda (_request)
+                                  (list :on-message #'ignore
+                                        :on-close (lambda (_conn code _reason)
+                                                    (setq closed code)
+                                                    (error "Boom"))))))
+      (hst-with-raw-connection conn server
+        (hst-ws-raw-upgrade conn)
+        (delete-process conn)
+        (hst-wait-for closed)
+        (should (= closed 1006))
+        ;; Logged with a backtrace
+        (with-current-buffer (http-server-log-buffer server)
+          (should (string-search "error(\"Boom\")" (buffer-string))))))))
+
 (ert-deftest http-server-ws-protocol-errors-drop-later-frames ()
   "Protocol errors fail the connection with 1002 and drop all frames after them."
   (hst-with-recording-ws-server server events
