@@ -42,6 +42,8 @@ A multibyte string as ~:body~ or SEND-CHUNK argument is now encoded as UTF-8 ins
 If a request handler or a response body function quits, e.g. because of =C-g=, the client now gets =500 Internal Server Error= instead of waiting forever for a response.
 *** Handler errors after a complete response keep the connection open
 An error in a request handler after its response is complete, such as calling SEND-RESPONSE twice, is now only logged. Previously, it closed the connection or sent =500 Internal Server Error= to the next pipelined request.
+*** Responses after the connection closed
+A client disconnect during SEND-RESPONSE or a request handler is now logged at level ~debug~ instead of as "Error during request handling", and the server no longer tries to send =500 Internal Server Error=. If the server itself closed the connection, for example because of ~http-server-stop~, SEND-RESPONSE, ~http-server-ws-send~ and ~http-server-ws-ping~ now signal ~http-server-error~ like SEND-CHUNK instead of ~http-server-client-disconnected~.
 *** Reachable URLs from ~http-server-url~
 For servers bound to all interfaces, such as ~"0.0.0.0"~, ~http-server-url~ now returns a URL with the loopback address unless ~:server-name~ is given. IPv6 addresses are enclosed in brackets and symbolic hosts such as ~'local~ give their address instead of =http://local:PORT=. Characters that are not allowed in a URL, such as spaces, are percent-encoded in PATH.
 *** UTF-8 in WebSocket text messages

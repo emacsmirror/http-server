@@ -799,6 +799,18 @@ rejected request reaches the handler or gets a status other than 403."
           (should-error (http-server-ws-ping server-conn)
                         :type 'http-server-client-disconnected))))))
 
+(ert-deftest http-server-ws-send-after-server-stop ()
+  "Sending after `http-server-stop' blames the server instead of the client."
+  (hst-with-recording-ws-server server events
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (hst-wait-for (hst-ws-events events 'open))
+      (let ((server-conn (caar (hst-ws-events events 'open))))
+        (http-server-stop server)
+        (dolist (send (list (lambda () (http-server-ws-send server-conn 'text "x"))
+                            (lambda () (http-server-ws-ping server-conn))))
+          (should (eq (car (should-error (funcall send))) 'http-server-error)))))))
+
 (ert-deftest http-server-ws-close-rejects-long-reason ()
   "An overlong close reason signals an error and leaves the connection open."
   (hst-with-recording-ws-server server events

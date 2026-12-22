@@ -357,10 +357,10 @@ Both SEND-RESPONSE and SEND-CHUNK signal
 connection.  Request handlers holding long-lived references to
 SEND-RESPONSE or SEND-CHUNK should always be prepared to handle this
 case.  To notice a disconnect without sending, use
-`http-server-on-abort'.  SEND-CHUNK signals `http-server-error' if the
-server has closed the connection or proceeded to the next request on a
-persistent connection, for example after a previous chunk with non-nil
-LAST finalized a response with a Connection: close header.
+`http-server-on-abort'.  Both signal `http-server-error' if the server
+has closed the connection, for example because of `http-server-stop', or
+if the response has already been finalized, for example by a previous
+chunk with non-nil LAST.
 
 Whenever a request contains an Upgrade header, ON-UPGRADE is called
 as (funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE) if present.
@@ -615,8 +615,9 @@ Call the :on-abort functions of a request that is still in progress."
     (when exchange
       (setf (http-server--exchange-on-abort exchange) nil))
     (when (process-live-p proc)
-      ;; Tells `http-server--send-chunk' and the on-abort functions
-      ;; that the server closed the connection, not the client
+      ;; Tells `http-server--process-send-string' and the on-abort
+      ;; functions that the server closed the connection, not the
+      ;; client
       (process-put proc :closed-by-server t)
       (delete-process proc)
       (http-server--log proc (trace "Connection closed")))
@@ -709,24 +710,32 @@ REQUEST-ID is nil if the error occurred before the request got an ID.
 
 Log ERR and abort the response unless it is already complete.  In that
 case, the connection is in a valid state and might be handling the next
-request."
+request.  If the client has disconnected, only close PROC."
   ;; Prevent handling errors twice in case of nested error handlers
   (unless (eq err (process-get proc :handled-error))
     (process-put proc :handled-error err)
-    (let ((bad-request (memq 'http-server-bad-request (get (car err) 'error-conditions))))
-      (if bad-request
+    (if (and (eq (car err) 'http-server-client-disconnected)
+             ;; If PROC is alive, its handler failed to send to another
+             ;; connection, so PROC still needs a response
+             (not (process-live-p proc)))
+        (progn
           (http-server--log proc
-            (debug (format "Bad request: %s" (error-message-string err))))
-        (http-server--log proc
-          (error (format "Error during request handling:\n%s"
-                         (http-server--prefix-lines
-                          "| "
-                          (http-server--log-fill (error-message-string err)))))
-          (debug (concat "Backtrace:\n"
-                         (http-server--log-backtrace 'http-server--handle-error)))))
-      (unless (and request-id (http-server--response-complete-p proc request-id))
-        (http-server--abort-response
-         proc (if bad-request 'Bad-Request 'Internal-Server-Error))))))
+            (debug (error-message-string err)))
+          (http-server--close-connection proc))
+      (let ((bad-request (memq 'http-server-bad-request (get (car err) 'error-conditions))))
+        (if bad-request
+            (http-server--log proc
+              (debug (format "Bad request: %s" (error-message-string err))))
+          (http-server--log proc
+            (error (format "Error during request handling:\n%s"
+                           (http-server--prefix-lines
+                            "| "
+                            (http-server--log-fill (error-message-string err)))))
+            (debug (concat "Backtrace:\n"
+                           (http-server--log-backtrace 'http-server--handle-error)))))
+        (unless (and request-id (http-server--response-complete-p proc request-id))
+          (http-server--abort-response
+           proc (if bad-request 'Bad-Request 'Internal-Server-Error)))))))
 
 (defun http-server--request-filter (proc chunk)
   "Handle client connection PROC receiving CHUNK."
@@ -1194,17 +1203,25 @@ has no \"?\"."
                         (process-contact proc :service))
                 (and err (list err)))))
 
+(defun http-server--signal-server-closed ()
+  "Signal that sending failed because the server has closed the connection."
+  (signal 'http-server-error
+          (list "Cannot send after the server closed the connection.")))
+
 (defun http-server--process-send-string (proc string)
   "Send STRING to network process PROC.
 
 Signal `http-server-client-disconnected' if sending fails because the
-client has closed or reset the connection."
+client has closed or reset the connection and `http-server-error' if the
+server has closed it."
   (condition-case err
       (process-send-string proc string)
     (error
      (cond
       ((not (eq (process-type proc) 'network))
        (signal (car err) (cdr err)))
+      ((process-get proc :closed-by-server)
+       (http-server--signal-server-closed))
       ;; Emacs closes the process itself on EPIPE
       ((eq (process-status proc) 'closed)
        (http-server--signal-client-disconnected proc err))
@@ -1412,17 +1429,13 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
 The response is sent with chunked transfer encoding.
 
 If LAST is non-nil, finalize the response after CHUNK.  Otherwise, keep
-it open for further chunks."
+it open for further chunks.
+
+Errors are only signaled to the caller.  Unlike in
+`http-server--send-response', there is no error response to send,
+because the headers have already been sent, and a failed send has
+already closed the connection."
   (cl-check-type chunk string)
-  (unless (process-live-p proc)
-    (if (process-get proc :closed-by-server)
-        (let ((message "Cannot send-chunk after the server closed the connection. Pass :last t only with the final chunk."))
-          (http-server--log proc
-            (error message))
-          (signal 'http-server-error (list message)))
-      (http-server--log proc
-        (debug "Cannot send-chunk because the client disconnected"))
-      (http-server--signal-client-disconnected proc)))
   (let ((current-id (process-get proc :request-id)))
     (when-let* ((message
                  (cond

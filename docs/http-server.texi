@@ -310,7 +310,7 @@ When @code{:body} is a function@comma{} the response is sent with @samp{Transfer
 
 The body function can also defer sending to a later time@comma{} for example from a timer or process filter@comma{} as long as it eventually finalizes the response by calling SEND-CHUNK with @code{:last t}.
 
-Both SEND-RESPONSE and SEND-CHUNK signal @code{http-server-client-disconnected} if the client has closed or reset the connection. Because the client can disconnect at any moment@comma{} this error can occur even immediately after a successful send@comma{} so request handlers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See @ref{Client Disconnection}. In contrast@comma{} calling SEND-CHUNK after the server itself has closed the connection@comma{} for example after a chunk with @code{:last t} finalized a response with a @samp{Connection: close} header@comma{} is a bug in the request handler and signals @code{http-server-error}.
+Both SEND-RESPONSE and SEND-CHUNK signal @code{http-server-client-disconnected} if the client has closed or reset the connection. Because the client can disconnect at any moment@comma{} this error can occur even immediately after a successful send@comma{} so request handlers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See @ref{Client Disconnection}. In contrast@comma{} both signal @code{http-server-error} if the server itself has closed the connection@comma{} for example because of @code{http-server-stop}@comma{} or if the response has already been finalized@comma{} for example by a chunk with @code{:last t}. The latter is a bug in the request handler.
 
 After a response@comma{} the connection stays open for further requests unless the request or the response has a @samp{Connection: close} header@comma{} the request was invalid or an error interrupted the response after its headers were sent.
 
@@ -474,18 +474,18 @@ Called when a Pong frame arrives@comma{} for example in response to a server-ini
 In addition to reacting to incoming messages@comma{} the server can act on WebSocket connections in three ways: it can send UTF-8 text or binary data@comma{} it can send a ping to check if the client is still available and it can close the connection.
 
 @defun http-server-ws-send conn type message
-Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames@comma{} MESSAGE is a unibyte string sent as-is. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@comma{} and @code{http-server-client-disconnected} if the connection has closed otherwise@comma{} see below.
+Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames@comma{} MESSAGE is a unibyte string sent as-is. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@. See below for the errors if the connection has closed otherwise.
 @end defun
 
 @defun http-server-ws-ping conn &optional payload
-Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if @code{:on-pong} is set@comma{} it will be called when the Pong arrives. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@comma{} and @code{http-server-client-disconnected} if the connection has closed otherwise@comma{} see below.
+Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if @code{:on-pong} is set@comma{} it will be called when the Pong arrives. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@. See below for the errors if the connection has closed otherwise.
 @end defun
 
 @defun http-server-ws-close conn &optional code reason
 Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
 @end defun
 
-@code{http-server-ws-send} and @code{http-server-ws-ping} signal @code{http-server-client-disconnected} if the underlying connection is closed@comma{} for example due to client timeout. See @ref{Client Disconnection}.
+@code{http-server-ws-send} and @code{http-server-ws-ping} signal @code{http-server-client-disconnected} if the client has disconnected@comma{} for example due to a timeout@comma{} or the connection was closed because of an error. See @ref{Client Disconnection}. If the server has closed the connection@comma{} for example because of @code{http-server-stop}@comma{} they signal @code{http-server-error} instead.
 
 @node Examples
 @chapter Examples

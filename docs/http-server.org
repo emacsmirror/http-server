@@ -221,7 +221,7 @@ When ~:body~ is a function, the response is sent with =Transfer-Encoding: chunke
 
 The body function can also defer sending to a later time, for example from a timer or process filter, as long as it eventually finalizes the response by calling SEND-CHUNK with ~:last t~.
 
-Both SEND-RESPONSE and SEND-CHUNK signal ~http-server-client-disconnected~ if the client has closed or reset the connection. Because the client can disconnect at any moment, this error can occur even immediately after a successful send, so request handlers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See [[*Client Disconnection]]. In contrast, calling SEND-CHUNK after the server itself has closed the connection, for example after a chunk with ~:last t~ finalized a response with a =Connection: close= header, is a bug in the request handler and signals ~http-server-error~.
+Both SEND-RESPONSE and SEND-CHUNK signal ~http-server-client-disconnected~ if the client has closed or reset the connection. Because the client can disconnect at any moment, this error can occur even immediately after a successful send, so request handlers holding long-lived references to SEND-RESPONSE or SEND-CHUNK should always be prepared to handle it. See [[*Client Disconnection]]. In contrast, both signal ~http-server-error~ if the server itself has closed the connection, for example because of ~http-server-stop~, or if the response has already been finalized, for example by a chunk with ~:last t~. The latter is a bug in the request handler.
 
 After a response, the connection stays open for further requests unless the request or the response has a =Connection: close= header, the request was invalid or an error interrupted the response after its headers were sent.
 
@@ -367,17 +367,17 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-send conn type message ::
 
-  Send MESSAGE over WebSocket connection CONN. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames, MESSAGE is a unibyte string sent as-is. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN, and ~http-server-client-disconnected~ if the connection has closed otherwise, see below.
+  Send MESSAGE over WebSocket connection CONN. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames, MESSAGE is a unibyte string sent as-is. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN. See below for the errors if the connection has closed otherwise.
 
 - Function: http-server-ws-ping conn &optional payload ::
 
-  Send a Ping frame on CONN. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if ~:on-pong~ is set, it will be called when the Pong arrives. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN, and ~http-server-client-disconnected~ if the connection has closed otherwise, see below.
+  Send a Ping frame on CONN. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if ~:on-pong~ is set, it will be called when the Pong arrives. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN. See below for the errors if the connection has closed otherwise.
 
 - Function: http-server-ws-close conn &optional code reason ::
 
   Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
 
-~http-server-ws-send~ and ~http-server-ws-ping~ signal ~http-server-client-disconnected~ if the underlying connection is closed, for example due to client timeout. See [[*Client Disconnection]].
+~http-server-ws-send~ and ~http-server-ws-ping~ signal ~http-server-client-disconnected~ if the client has disconnected, for example due to a timeout, or the connection was closed because of an error. See [[*Client Disconnection]]. If the server has closed the connection, for example because of ~http-server-stop~, they signal ~http-server-error~ instead.
 
 * Examples
 

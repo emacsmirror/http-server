@@ -215,6 +215,9 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
 ;; :close-requested is t once `http-server-ws-close' has been called
 ;; to distinguish sending on a lost connection from sending on a
 ;; closed (by the server) connection.
+;;
+;; :server-closed is t if the server closed the connection for a reason
+;; unrelated to the WebSocket, for example `http-server-stop'.
 
 (defun http-server-ws--install (proc properties)
   "Switch PROC to WebSocket mode using callbacks from PROPERTIES."
@@ -226,6 +229,7 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
                      :on-pong         (plist-get properties :on-pong)
                      :state           'open
                      :close-requested nil
+                     :server-closed   nil
                      :fragments       nil
                      :fragment-type   nil))
 
@@ -534,7 +538,8 @@ and fail the connection otherwise."
                (http-server--prefix-lines
                 "< "
                 (concat "\n" (http-server--log-fill (http-server--log-escape payload)))))))
-    (ignore-error http-server-client-disconnected
+    ;; Ignore if the client or the server has closed the connection
+    (ignore-error http-server-error
       (http-server--process-send-string proc (http-server-ws--build-frame #xA payload)))
     (when on-ping
       (funcall on-ping proc payload))))
@@ -562,9 +567,8 @@ Without CODE, build a close frame without a payload.  Signal
 (defun http-server-ws--send-close-frame (proc frame)
   "Send the close FRAME on PROC.
 
-Ignore if the client has already disconnected, because the connection is
-closing anyway."
-  (ignore-error http-server-client-disconnected
+Ignore if the client or the server has already closed the connection."
+  (ignore-error http-server-error
     (http-server--process-send-string proc frame)))
 
 (cl-defun http-server-ws--finish (proc code reason &key (send-reason t))
@@ -581,7 +585,7 @@ closed."
           (process-put proc :websocket (plist-put ws :state 'closed))
           ;; RFC 6455 §7.4.1: 1005 and 1006 must not be sent in a close
           ;; frame
-          (when (and (eq state 'open) (process-live-p proc) (/= code 1006))
+          (when (and (eq state 'open) (/= code 1006))
             (http-server-ws--send-close-frame
              proc (if (= code 1005)
                       (http-server-ws--close-frame)
@@ -618,11 +622,12 @@ client, so call :on-close with code 1006 (abnormal closure)."
           (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
             ;; RFC 6455 §7.1.5: Without a close frame from the client, the
             ;; close code is 1006, even if the server has sent a close frame
-            (http-server--log proc
-              (info (if (process-get proc :closed-by-server)
-                        ;; For example `http-server-stop'
-                        "Connection closed by the server without closing handshake (1006)"
-                      "Abnormal closure (1006)"))))
+            (let ((server-closed (process-get proc :closed-by-server)))
+              (setf (plist-get (process-get proc :websocket) :server-closed) server-closed)
+              (http-server--log proc
+                (info (if server-closed
+                          "Connection closed by the server without closing handshake (1006)"
+                        "Abnormal closure (1006)")))))
           (http-server-ws--finish proc 1006 "")))
     ;; Stop errors from escaping a server running in the background
     ;; unless `debug-on-error'
@@ -634,19 +639,25 @@ client, so call :on-close with code 1006 (abnormal closure)."
   "Signal an error if ACTION is not possible on WebSocket connection CONN.
 
 Signal `http-server-ws-error' after `http-server-ws-close', because that
-is a bug in the WebSocket handlers, and `http-server-client-disconnected'
-if the client has disconnected or the connection failed."
+is a bug in the WebSocket handlers, `http-server-error' if the server
+has closed the connection, for example because of `http-server-stop', and
+`http-server-client-disconnected' if the client has disconnected or the
+connection failed."
   (let ((ws (process-get conn :websocket)))
     (unless (eq (plist-get ws :state) 'open)
-      (if (plist-get ws :close-requested)
-          (let ((message (format "Cannot %s after http-server-ws-close." action)))
-            (http-server--log conn
-              (error message))
-            (signal 'http-server-ws-error (list message)))
+      (cond
+       ((plist-get ws :close-requested)
+        (let ((message (format "Cannot %s after http-server-ws-close." action)))
+          (http-server--log conn
+            (error message))
+          (signal 'http-server-ws-error (list message))))
+       ((plist-get ws :server-closed)
+        (http-server--signal-server-closed))
+       (t
         (http-server--log conn
           (debug (format "Cannot %s because the client disconnected or the connection failed"
                          action)))
-        (http-server--signal-client-disconnected conn)))))
+        (http-server--signal-client-disconnected conn))))))
 
 (defun http-server-ws-send (conn type message)
   "Send MESSAGE over WebSocket connection CONN.
@@ -656,7 +667,8 @@ string that will be UTF-8 encoded.  For binary frames, MESSAGE is a
 unibyte string sent as-is.
 
 Signal `http-server-client-disconnected' if the client has disconnected
-or the connection was closed because of an error, and
+or the connection was closed because of an error, `http-server-error' if
+the server has closed it, for example because of `http-server-stop', and
 `http-server-ws-error' after `http-server-ws-close'."
   (http-server-ws--check-open conn "send")
   (let* ((text-p (eq type 'text))
@@ -677,7 +689,8 @@ or the connection was closed because of an error, and
 PAYLOAD must be a unibyte string.
 
 Signal `http-server-client-disconnected' if the client has disconnected
-or the connection was closed because of an error, and
+or the connection was closed because of an error, `http-server-error' if
+the server has closed it, for example because of `http-server-stop', and
 `http-server-ws-error' after `http-server-ws-close'."
   (http-server-ws--check-open conn "ping")
   (http-server--log conn

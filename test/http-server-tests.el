@@ -1152,6 +1152,44 @@ xyz\r
                               (cadr (should-error (funcall send-chunk "b")
                                                   :type 'http-server-client-disconnected)))))))
 
+(ert-deftest http-server-late-send-response-after-client-disconnected ()
+  "Responding after a disconnect signals an error but is no handler failure."
+  (let (connection send-response)
+    (hst-with-server server (hst-start
+                             :on-request (lambda (request send)
+                                           (setq connection (plist-get request :connection))
+                                           (setq send-response send)))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-raw-request "GET" "/"))
+        (hst-wait-for send-response))
+      (hst-wait-for (not (process-live-p connection)))
+      (should-error (funcall send-response '(:status OK))
+                    :type 'http-server-client-disconnected)
+      (with-current-buffer (http-server-log-buffer server)
+        (should-not (string-search "Error during request handling" (buffer-string)))))))
+
+(ert-deftest http-server-late-send-after-server-stop ()
+  "Sending after `http-server-stop' blames the server instead of the client."
+  (let (send-response send-chunk)
+    (hst-with-server server (hst-start
+                             :on-request (lambda (request send)
+                                           (if (equal (plist-get request :path) "/chunk")
+                                               (funcall send `(:body ,(lambda (send)
+                                                                        (setq send-chunk send))))
+                                             (setq send-response send))))
+      (hst-with-raw-connection pending server
+        (hst-with-raw-connection streaming server
+          (process-send-string pending (hst-raw-request "GET" "/"))
+          (process-send-string streaming (hst-raw-request "GET" "/chunk"))
+          (hst-wait-for (and send-response send-chunk))
+          (http-server-stop server)
+          (dolist (send (list (lambda () (funcall send-response '(:status OK)))
+                              (lambda () (funcall send-chunk "a"))))
+            (let ((err (should-error (funcall send))))
+              (should (eq (car err) 'http-server-error))
+              (should (string-search "server closed the connection" (cadr err)))
+              (should-not (string-search ":last t" (cadr err))))))))))
+
 ;;; Aborted requests
 
 (defun hst-pending-request-server (&optional respond)
