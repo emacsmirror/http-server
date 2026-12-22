@@ -2,8 +2,6 @@
 #+texinfo_dir_category: Emacs
 #+texinfo_dir_title: Http-server: (http-server).
 #+texinfo_dir_desc: speaks HTTP for you
-#+texinfo_header: @syncodeindex fn cp
-#+texinfo_header: @syncodeindex vr cp
 
 http-server is a minimal HTTP/1.1 server library for Emacs. It handles the details of the protocol on the wire, reading and writing requests from and to the network, and leaves everything else to you.
 
@@ -787,7 +785,17 @@ Not supported:
 - Header field values outside the visible ASCII range, since non-ASCII header values are an HTTP/1.0 compatibility feature.
 - WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are ignored.
 
-* Index
+* Concept Index
 :PROPERTIES:
 :INDEX: cp
+:END:
+
+* Function Index
+:PROPERTIES:
+:INDEX: fn
+:END:
+
+* Variable Index
+:PROPERTIES:
+:INDEX: vr
 :END:

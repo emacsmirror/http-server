@@ -4,8 +4,6 @@
 @settitle http-server.el
 @documentencoding UTF-8
 @documentlanguage en
-@syncodeindex fn cp
-@syncodeindex vr cp
 @c %**end of header
 
 @dircategory Emacs
@@ -51,7 +49,9 @@ You should have received a copy of the GNU General Public License along with htt
 * Logging::
 * Utilities::
 * HTTP Feature Summary::
-* Index::
+* Concept Index::
+* Function Index::
+* Variable Index::
 
 @detailmenu
 --- The Detailed Node Listing ---
@@ -928,9 +928,19 @@ Header field values outside the visible ASCII range@comma{} since non-ASCII head
 WebSocket extensions (RFC 6455 §9): extension negotiation is not implemented. Extension requests from clients are ignored.
 @end itemize
 
-@node Index
-@chapter Index
+@node Concept Index
+@chapter Concept Index
 
 @printindex cp
+
+@node Function Index
+@chapter Function Index
+
+@printindex fn
+
+@node Variable Index
+@chapter Variable Index
+
+@printindex vr
 
 @bye

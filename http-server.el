@@ -1554,5 +1554,34 @@ Signal `http-server-bad-request' if a name or value is not valid UTF-8."
   "Return the log buffer of SERVER."
   (process-get server :log-buffer))
 
+;;; Symbol lookup
+
+(declare-function Info-find-file "info" (filename &optional noerror no-pop-to-dir))
+(declare-function info-lookup-maybe-add-help "info-look" (&rest arg))
+(declare-function info-lookup->topic-value "info-look" (topic))
+(declare-function info-lookup-reset "info-look" ())
+
+;; Make `info-lookup-symbol' find our functions and variables in Elisp
+;; buffers via a pseudo mode in `emacs-lisp-mode's other-modes, like
+;; tramp-integration.el
+(with-eval-after-load 'info-look
+  ;; `info-lookup' pauses for a second per index node if we register
+  ;; the manual but the user has not actually installed it
+  (when (Info-find-file "http-server" t)
+    (info-lookup-maybe-add-help
+     :mode 'http-server-info-lookup-mode :topic 'symbol
+     ;; Lisp symbol characters, copied from info-look's
+     ;; `emacs-lisp-mode' entry
+     :regexp "[^][()`'‘’,\" \t\n]+"
+     :doc-spec '(("(http-server)Function Index" nil "^ -+ .*: " "\\( \\|$\\)")
+                 ("(http-server)Variable Index" nil "^ -+ .*: " "\\( \\|$\\)")))
+    ;; (nth 5 entry) is the other-modes list of a mode entry
+    (dolist (entry (info-lookup->topic-value 'symbol))
+      (when (and (or (eq (car entry) 'emacs-lisp-mode)
+                     (memq 'emacs-lisp-mode (nth 5 entry)))
+                 (not (memq 'http-server-info-lookup-mode (nth 5 entry))))
+        (push 'http-server-info-lookup-mode (nth 5 entry))))
+    (info-lookup-reset)))
+
 (provide 'http-server)
 ;;; http-server.el ends here

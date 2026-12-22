@@ -38,9 +38,11 @@ docs/dir: docs/http-server.info
 lint: byte-compile checkdoc package-lint
 
 package-lint: DEPS = package-lint
+# Allow `with-eval-after-load', which registers the manual with info-look without loading it
 package-lint:
 	$(EMACS) --batch \
 		--eval $(INIT_PACKAGES) \
+		--eval "(advice-add 'package-lint--check-eval-after-load :override #'ignore)" \
 		-f package-lint-batch-and-exit \
 		http-server.el
 
