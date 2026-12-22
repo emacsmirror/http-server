@@ -29,49 +29,17 @@
 (require 'http-server)
 (require 'http-server-ws)
 (require 'websocket)
+(require 'http-server-test-helpers
+         (expand-file-name "http-server-test-helpers"
+                           (file-name-directory (macroexp-file-name))))
 
 ;;; Helpers
 
-(defmacro with-server (server form &rest body)
-  "Bind SERVER to FORM, execute BODY, then stop the server."
-  (declare (indent 2) (debug (symbolp sexp body)))
-  `(let* ((,server ,form))
-     (unwind-protect
-         (progn ,@body)
-       (http-server-stop ,server))))
-
-(defmacro with-raw-connection (conn server &rest body)
-  "Bind CONN to a new raw TCP connection to SERVER, execute BODY, then clean up."
-  (declare (indent 2) (debug (symbolp sexp body)))
-  `(let ((,conn (ws-raw-connect ,server)))
-     (unwind-protect
-         (progn ,@body)
-       (when (process-live-p ,conn)
-         (delete-process ,conn))
-       (when-let* ((buf (process-buffer ,conn)))
-         (kill-buffer buf)))))
-
-(defun ws-raw-connect (server)
-  "Make a raw TCP connection to SERVER, returning the process."
-  (let ((host (process-contact server :host))
-        (port (process-contact server :service)))
-    (make-network-process
-     :name "ws-raw-test"
-     :host host
-     :service port
-     :coding 'binary
-     :buffer (generate-new-buffer " *ws-raw-test*")
-     :nowait nil)))
-
-(defun ws-raw-send (proc string)
-  "Send STRING over raw connection PROC."
-  (process-send-string proc string))
-
-(defconst ws-upgrade-key "dGhlIHNhbXBsZSBub25jZQ=="
+(defconst hst-ws-upgrade-key "dGhlIHNhbXBsZSBub25jZQ=="
   "RFC 6455 example Sec-WebSocket-Key value.")
 
-(cl-defun ws-make-upgrade-request (&key (method "GET") (path "/") (host "localhost")
-                                        (version "13") (key ws-upgrade-key) origin)
+(cl-defun hst-ws-make-upgrade-request (&key (method "GET") (path "/") (host "localhost")
+                                            (version "13") (key hst-ws-upgrade-key) origin)
   "Build a raw WebSocket upgrade request string.
 METHOD, PATH, HOST, VERSION, and KEY are keyword arguments with sensible defaults.
 Set KEY to nil to omit the Sec-WebSocket-Key header.  ORIGIN is the
@@ -85,7 +53,7 @@ Origin header, if any."
           (when origin (concat "Origin: " origin "\r\n"))
           "\r\n"))
 
-(defmacro with-websocket (ws form &rest body)
+(defmacro hst-with-websocket (ws form &rest body)
   "Bind WS to FORM, execute BODY, then close."
   (declare (indent 2) (debug (symbolp sexp body)))
   `(let ((,ws ,form))
@@ -94,43 +62,29 @@ Origin header, if any."
        (when (websocket-openp ,ws)
          (websocket-close ,ws)))))
 
-(cl-defun ws-wait-for-data (proc &optional (timeout 1))
-  "Wait for data on raw connection PROC for at most TIMEOUT seconds."
-  (accept-process-output proc timeout)
-  (with-current-buffer (process-buffer proc)
-    (buffer-string)))
-
-(cl-defmacro ws-await (condition &key (timeout 1))
-  "Process output until CONDITION becomes non-nil, erroring after TIMEOUT seconds."
-  (declare (debug (sexp)))
-  `(with-timeout (,timeout (error "Timeout waiting for: %s" ',condition))
-     (while (not ,condition)
-       (accept-process-output nil))))
-
-(defmacro with-recording-ws-server (server events &rest body)
+(defmacro hst-with-recording-ws-server (server events &rest body)
   "Bind SERVER to a WebSocket server recording its callbacks in EVENTS.
 
 EVENTS is a list of (open CONN), (message TYPE MESSAGE) and (close CODE
 REASON) entries, most recent first.  Execute BODY, then stop the server."
   (declare (indent 2) (debug (symbolp symbolp body)))
   `(let ((,events nil))
-     (with-server ,server
-         (http-server-start
+     (hst-with-server ,server
+         (hst-start
           :on-upgrade (http-server-ws-on-upgrade
                        (lambda (_req)
                          (list :on-open (lambda (conn) (push (list 'open conn) ,events))
                                :on-message (lambda (_conn type message)
                                              (push (list 'message type message) ,events))
                                :on-close (lambda (_conn code reason)
-                                           (push (list 'close code reason) ,events)))))
-          :log-level 'trace)
+                                           (push (list 'close code reason) ,events))))))
        ,@body)))
 
-(defun ws-events (events kind)
+(defun hst-ws-events (events kind)
   "Return the arguments of all KIND entries in EVENTS in chronological order."
   (mapcar #'cdr (seq-filter (lambda (event) (eq (car event) kind)) (reverse events))))
 
-(cl-defun ws-client-frame (opcode payload &key (fin t))
+(cl-defun hst-ws-client-frame (opcode payload &key (fin t))
   "Build a masked client frame with OPCODE and a unibyte PAYLOAD below 126 bytes.
 
 Clear the FIN bit if FIN is nil."
@@ -141,25 +95,17 @@ Clear the FIN bit if FIN is nil."
             ;; Masking and unmasking are the same XOR operation
             (http-server-ws--unmask payload masking-key))))
 
-(defun ws-raw-upgrade (conn)
+(defun hst-ws-raw-upgrade (conn)
   "Upgrade the raw connection CONN to WebSocket and clear its buffer."
-  (ws-raw-send conn (ws-make-upgrade-request))
+  (process-send-string conn (hst-ws-make-upgrade-request))
   (with-current-buffer (process-buffer conn)
-    (ws-await (progn (goto-char (point-min))
-                     (search-forward "\r\n\r\n" nil t)))
+    (hst-wait-for (progn (goto-char (point-min))
+                         (search-forward "\r\n\r\n" nil t)))
     (erase-buffer)))
 
-(defun ws-raw-received (conn)
-  "Return everything received on the raw connection CONN so far.
-
-After the connection closes, the default sentinel appends a status
-message."
-  (with-current-buffer (process-buffer conn)
-    (buffer-string)))
-
-(defun ws-await-closed (conn)
+(defun hst-ws-await-closed (conn)
   "Wait until the server has closed CONN and late callbacks had a chance to run."
-  (ws-await (not (process-live-p conn)))
+  (hst-wait-for (not (process-live-p conn)))
   (accept-process-output nil 0.1))
 
 (ert-deftest http-server-ws-accept-key ()
@@ -398,139 +344,131 @@ This simulates two frames arriving in quick succession."
 
 (ert-deftest http-server-ws-upgrade-success ()
   "Successful WebSocket upgrade returns 101 with correct headers."
-  (with-server server
-      (http-server-start
+  (hst-with-server server
+      (hst-start
        :on-upgrade (http-server-ws-on-upgrade
-                    (lambda (_req) (list :on-message #'ignore)))
-       :log-level 'trace)
-    (with-raw-connection conn server
-      (ws-raw-send conn (ws-make-upgrade-request))
-      (let ((response (ws-wait-for-data conn)))
+                    (lambda (_req) (list :on-message #'ignore))))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request))
+      (let ((response (hst-raw-received conn 1)))
         (should response)
-        (should (string-match-p "101 Switching Protocols" response))
+        (should (= (hst-raw-status response) 101))
         (should (string-match-p "Upgrade: websocket" response))
         (should (string-match-p "Connection: Upgrade" response))
         (should (string-match-p
                  (regexp-quote
                   (concat "Sec-WebSocket-Accept: "
-                          (http-server-ws--accept-key ws-upgrade-key)))
+                          (http-server-ws--accept-key hst-ws-upgrade-key)))
                  response))
         ;; RFC 9110 §8.6: No Content-Length in 1xx responses
         (should-not (string-match-p "^Content-Length:" response))))))
 
 (ert-deftest http-server-ws-upgrade-without-handler ()
   "Without :on-websocket, upgrade requests are treated as normal HTTP."
-  (with-server server
-      (http-server-start
-       :on-request (lambda (_req) '(:status OK))
-       :log-level 'trace)
-    (with-raw-connection conn server
-      (ws-raw-send conn (ws-make-upgrade-request))
-      (let ((response (ws-wait-for-data conn)))
-        (should (string-match-p "200" response))))))
+  (hst-with-server server
+      (hst-start
+       :on-request (lambda (_req) '(:status OK)))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request))
+      (let ((response (hst-raw-received conn 1)))
+        (should (= (hst-raw-status response) 200))))))
 
 (ert-deftest http-server-ws-upgrade-handler-returns-nil ()
   "Handler returning nil results in default response."
-  (with-server server
-      (http-server-start
+  (hst-with-server server
+      (hst-start
        :on-upgrade (http-server-ws-on-upgrade (lambda (_req) nil))
-       :default-status 'Not-Found
-       :log-level 'trace)
-    (with-raw-connection conn server
-      (ws-raw-send conn (ws-make-upgrade-request))
-      (let ((response (ws-wait-for-data conn)))
-        (should (string-match-p "404" response))))))
+       :default-status 'Not-Found)
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request))
+      (let ((response (hst-raw-received conn 1)))
+        (should (= (hst-raw-status response) 404))))))
 
 (ert-deftest http-server-ws-upgrade-wrong-version ()
   "Wrong Sec-WebSocket-Version results in 426."
-  (with-server server
-      (http-server-start
+  (hst-with-server server
+      (hst-start
        :on-upgrade (http-server-ws-on-upgrade
-                    (lambda (_req) (list :on-message #'ignore)))
-       :log-level 'trace)
-    (with-raw-connection conn server
-      (ws-raw-send conn (ws-make-upgrade-request :version "8"))
-      (let ((response (ws-wait-for-data conn)))
-        (should (string-match-p "426" response))
+                    (lambda (_req) (list :on-message #'ignore))))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request :version "8"))
+      (let ((response (hst-raw-received conn 1)))
+        (should (= (hst-raw-status response) 426))
         (should (string-match-p "Sec-WebSocket-Version: 13" response))))))
 
-(defun ws-origin-accepted-p (origins origin &optional host)
+(defun hst-ws-origin-accepted-p (origins origin &optional host)
   "Return non-nil if an upgrade from ORIGIN to HOST is accepted.
 
 ORIGINS is the :allowed-origins of the upgrade handler.  Fail if a
 rejected request reaches the handler or gets a status other than 403."
   (let (called)
-    (with-server server
+    (hst-with-server server
         (http-server-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (setq called t)
                         (list :on-message #'ignore))
                       :allowed-origins origins))
-      (with-raw-connection conn server
-        (ws-raw-send conn (ws-make-upgrade-request :origin origin
-                                                   :host (or host "localhost:80")))
-        (let ((accepted (string-match-p "\\`HTTP/1.1 101 " (ws-wait-for-data conn))))
-          (unless accepted
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request :origin origin
+                                                               :host (or host "localhost:80")))
+        (let ((status (hst-raw-status (hst-raw-received conn 1))))
+          (unless (eql status 101)
             (should-not called)
-            (with-current-buffer (process-buffer conn)
-              (should (string-prefix-p "HTTP/1.1 403 " (buffer-string)))))
-          accepted)))))
+            (should (eql status 403)))
+          (eql status 101))))))
 
 (ert-deftest http-server-ws-upgrade-same-origin ()
   "By default, only web pages of the server itself can connect."
   (dolist (origin '(nil "http://localhost:80" "https://localhost:80" "http://LOCALHOST:80"))
-    (should (ws-origin-accepted-p nil origin)))
-  (should (ws-origin-accepted-p nil "http://localhost" "LOCALHOST"))
+    (should (hst-ws-origin-accepted-p nil origin)))
+  (should (hst-ws-origin-accepted-p nil "http://localhost" "LOCALHOST"))
   (dolist (origin '("http://evil.example" "http://localhost" "http://localhost:3000"
                     "http://localhost:80.evil.example" "http://127.0.0.1:80"
                     "localhost:80" "null" ""))
-    (should-not (ws-origin-accepted-p nil origin))))
+    (should-not (hst-ws-origin-accepted-p nil origin))))
 
 (ert-deftest http-server-ws-upgrade-allowed-origins ()
   (dolist (origin '("https://app.example" "http://localhost:80"))
-    (should (ws-origin-accepted-p '("https://App.example") origin)))
+    (should (hst-ws-origin-accepted-p '("https://App.example") origin)))
   (dolist (origin '("http://app.example" "https://app.example:81"))
-    (should-not (ws-origin-accepted-p '("https://App.example") origin)))
-  (should (ws-origin-accepted-p t "http://evil.example")))
+    (should-not (hst-ws-origin-accepted-p '("https://App.example") origin)))
+  (should (hst-ws-origin-accepted-p t "http://evil.example")))
 
 (ert-deftest http-server-ws-upgrade-missing-key ()
   "Missing Sec-WebSocket-Key results in 400."
-  (with-server server
-      (http-server-start
+  (hst-with-server server
+      (hst-start
        :on-upgrade (http-server-ws-on-upgrade
-                    (lambda (_req) (list :on-message #'ignore)))
-       :log-level 'trace)
-    (with-raw-connection conn server
-      (ws-raw-send conn (ws-make-upgrade-request :key nil))
-      (let ((response (ws-wait-for-data conn)))
-        (should (string-match-p "400" response))))))
+                    (lambda (_req) (list :on-message #'ignore))))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request :key nil))
+      (let ((response (hst-raw-received conn 1)))
+        (should (= (hst-raw-status response) 400))))))
 
 (ert-deftest http-server-ws-upgrade-non-get-method ()
   "Non-GET request with Upgrade header results in 400 per RFC 6455 §4.2.1."
-  (with-server server
-      (http-server-start
+  (hst-with-server server
+      (hst-start
        :on-upgrade (http-server-ws-on-upgrade
-                    (lambda (_req) (list :on-message #'ignore)))
-       :log-level 'trace)
-    (with-raw-connection conn server
-      (ws-raw-send conn (ws-make-upgrade-request :method "POST"))
-      (let ((response (ws-wait-for-data conn)))
-        (should (string-match-p "400" response))))))
+                    (lambda (_req) (list :on-message #'ignore))))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request :method "POST"))
+      (let ((response (hst-raw-received conn 1)))
+        (should (= (hst-raw-status response) 400))))))
 
 (ert-deftest http-server-ws-upgrade-on-open-called ()
   ":on-open callback is invoked after upgrade completes."
   (let (open-proc)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (list :on-message #'ignore
-                              :on-open (lambda (conn) (setq open-proc conn)))))
-         :log-level 'trace)
-      (with-raw-connection conn server
-        (ws-raw-send conn (ws-make-upgrade-request))
-        (ws-wait-for-data conn)
+                              :on-open (lambda (conn) (setq open-proc conn))))))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request))
+        (hst-raw-received conn 1)
         (should (processp open-proc))))))
 
 ;;; Integration Tests (using websocket client)
@@ -538,49 +476,46 @@ rejected request reaches the handler or gets a status other than 403."
 (ert-deftest http-server-ws-upgrade-clears-on-abort ()
   "An upgrade ends the request, so its abort functions never run."
   (let (closed aborted)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (request)
                         (http-server-on-abort request (lambda (_reason) (setq aborted t)))
                         (list :on-message #'ignore
-                              :on-close (lambda (&rest _) (setq closed t)))))
-         :log-level 'trace)
-      (with-websocket ws
+                              :on-close (lambda (&rest _) (setq closed t))))))
+      (hst-with-websocket ws
           (websocket-open (http-server-url server "/" :protocol "ws"))
         ;; See `http-server-ws-on-close-called-on-disconnect'
-        (ws-await (eq (websocket-ready-state ws) 'open))
+        (hst-wait-for (eq (websocket-ready-state ws) 'open))
         (websocket-close ws)
-        (ws-await closed)
+        (hst-wait-for closed)
         (should-not aborted)))))
 
 (ert-deftest http-server-ws-echo-roundtrip ()
   "Full text message round-trip through an echo server."
   (let (received)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
-                        (list :on-message #'http-server-ws-send)))
-         :log-level 'trace)
-      (with-websocket ws
+                        (list :on-message #'http-server-ws-send))))
+      (hst-with-websocket ws
           (websocket-open (http-server-url server "/" :protocol "ws")
                           :on-message (lambda (_ws frame)
                                         (push (websocket-frame-text frame) received)))
         (websocket-send-text ws "hello")
-        (ws-await received)
+        (hst-wait-for received)
         (should (equal (car received) "hello"))))))
 
 (ert-deftest http-server-ws-binary-message ()
   "Binary message round-trip."
   (let (received)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
-                        (list :on-message #'http-server-ws-send)))
-         :log-level 'trace)
-      (with-websocket ws
+                        (list :on-message #'http-server-ws-send))))
+      (hst-with-websocket ws
           (websocket-open (http-server-url server "/" :protocol "ws")
                           :on-message (lambda (_ws frame)
                                         (push (websocket-frame-payload frame) received)))
@@ -588,44 +523,42 @@ rejected request reaches the handler or gets a status other than 403."
                             :opcode 'binary
                             :payload (unibyte-string 1 2 3 4 5)
                             :completep t))
-        (ws-await received)
+        (hst-wait-for received)
         (should (equal (car received) (unibyte-string 1 2 3 4 5)))))))
 
 (ert-deftest http-server-ws-server-initiated-ping ()
   "Server-initiated ping via `http-server-ws-ping'."
   (let (server-conn pong-received)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-open (lambda (conn) (setq server-conn conn))
                               :on-pong (lambda (_conn _payload)
-                                         (setq pong-received t)))))
-         :log-level 'trace)
-      (with-websocket ws
+                                         (setq pong-received t))))))
+      (hst-with-websocket ws
           (websocket-open (http-server-url server "/" :protocol "ws"))
-        (ws-await server-conn)
+        (hst-wait-for server-conn)
         (http-server-ws-ping server-conn "ping-data")
-        (ws-await pong-received)
+        (hst-wait-for pong-received)
         (should pong-received)))))
 
 (ert-deftest http-server-ws-server-initiated-close ()
   "Server can initiate a clean close."
   (let (server-conn client-closed)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (list :on-message #'ignore
-                              :on-open (lambda (conn) (setq server-conn conn)))))
-         :log-level 'trace)
-      (with-websocket ws
+                              :on-open (lambda (conn) (setq server-conn conn))))))
+      (hst-with-websocket ws
           (websocket-open (http-server-url server "/" :protocol "ws")
                           :on-close (lambda (_ws) (setq client-closed t)))
-        (ws-await server-conn)
+        (hst-wait-for server-conn)
         (http-server-ws-close server-conn 1000 "bye")
-        (ws-await client-closed)
+        (hst-wait-for client-closed)
         (should client-closed)))))
 
 ;; These tests use raw connections, because websocket.el sends unmasked
@@ -633,51 +566,49 @@ rejected request reaches the handler or gets a status other than 403."
 (ert-deftest http-server-ws-on-close-called-on-disconnect ()
   ":on-close gets 1006 when the client disconnects without a close frame."
   (let (close-calls)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-close (lambda (_conn code _reason)
-                                          (push code close-calls)))))
-         :log-level 'trace)
-      (with-raw-connection conn server
-        (ws-raw-send conn (ws-make-upgrade-request))
-        (ws-wait-for-data conn)
+                                          (push code close-calls))))))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request))
+        (hst-raw-received conn 1)
         (delete-process conn)
-        (ws-await close-calls)
+        (hst-wait-for close-calls)
         ;; Give a second, erroneous call the chance to happen
         (accept-process-output nil 0.1)
         (should (equal close-calls '(1006)))))))
 
 (ert-deftest http-server-ws-unmasked-frame-protocol-error ()
   "Receiving an unmasked frame from a client causes a 1002 close."
-  (with-server server
-      (http-server-start
+  (hst-with-server server
+      (hst-start
        :on-upgrade (http-server-ws-on-upgrade
                     (lambda (_req)
                       (list :on-message #'ignore
-                            :on-close #'ignore)))
-       :log-level 'trace)
-    (with-raw-connection conn server
+                            :on-close #'ignore))))
+    (hst-with-raw-connection conn server
       ;; Complete the upgrade first.
-      (ws-raw-send conn (ws-make-upgrade-request))
-      (ws-wait-for-data conn)
+      (process-send-string conn (hst-ws-make-upgrade-request))
+      (hst-raw-received conn 1)
       ;; Clear the buffer.
       (with-current-buffer (process-buffer conn)
         (erase-buffer))
       ;; Send an unmasked text frame (mask bit = 0).
       ;; FIN=1, opcode=1, mask=0, len=5, "Hello"
-      (ws-raw-send conn (unibyte-string #x81 #x05 ?H ?e ?l ?l ?o))
+      (process-send-string conn (unibyte-string #x81 #x05 ?H ?e ?l ?l ?o))
       ;; Server should respond with a close frame (opcode=8).
-      (let ((response (ws-wait-for-data conn)))
+      (let ((response (hst-raw-received conn 1)))
         (should (= (logand (aref response 0) #x0f) #x8))))))
 
 (ert-deftest http-server-ws-http-and-ws-coexistence ()
   "HTTP and WebSocket endpoints work on the same server."
   (let (ws-message-received)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-request (lambda (req)
                        (if (equal (plist-get req :path) "/http")
                            '(:status OK :body "http ok")
@@ -686,130 +617,128 @@ rejected request reaches the handler or gets a status other than 403."
                       (lambda (_req)
                         (list :on-message (lambda (conn _type msg)
                                             (setq ws-message-received msg)
-                                            (http-server-ws-send conn 'text "ws ok")))))
-         :log-level 'trace)
+                                            (http-server-ws-send conn 'text "ws ok"))))))
 
       ;; Test HTTP endpoint via raw TCP.
-      (with-raw-connection http-conn server
-        (ws-raw-send http-conn "GET /http HTTP/1.1\r\nHost: localhost\r\n\r\n")
-        (let ((http-response (ws-wait-for-data http-conn)))
-          (should (and http-response (string-match-p "200 OK" http-response)))))
+      (hst-with-raw-connection http-conn server
+        (process-send-string http-conn (hst-raw-request "GET" "/http"))
+        (let ((http-response (hst-raw-received http-conn 1)))
+          (should (= (hst-raw-status http-response) 200))))
 
       ;; Test WebSocket endpoint.
-      (with-websocket ws
+      (hst-with-websocket ws
           (websocket-open (http-server-url server "/" :protocol "ws")
                           :on-message #'ignore)
         (websocket-send-text ws "hello ws")
-        (ws-await ws-message-received)
+        (hst-wait-for ws-message-received)
         (should (equal ws-message-received "hello ws"))))))
 
 (ert-deftest http-server-ws-pipelined-upgrade-and-message ()
   "WebSocket frame pipelined with the Upgrade request is processed correctly."
   (let (received)
-    (with-server server
-        (http-server-start
+    (hst-with-server server
+        (hst-start
          :on-upgrade (http-server-ws-on-upgrade
                       (lambda (_req)
                         (list :on-message (lambda (conn _type msg)
-                                            (setq received msg)))))
-         :log-level 'trace)
-      (with-raw-connection conn server
+                                            (setq received msg))))))
+      (hst-with-raw-connection conn server
         ;; Send upgrade request and a masked "Hi" frame in one write.
         ;; Masking key #x00000000 is the identity so payload is literal.
-        (ws-raw-send conn (concat (ws-make-upgrade-request)
-                                  (unibyte-string #x81 #x82 #x00 #x00 #x00 #x00 ?H ?i)))
-        (ws-await received)
+        (process-send-string conn (concat (hst-ws-make-upgrade-request)
+                                          (unibyte-string #x81 #x82 #x00 #x00 #x00 #x00 ?H ?i)))
+        (hst-wait-for received)
         (should (equal received "Hi"))))))
 
 ;;; UTF-8
 
 (ert-deftest http-server-ws-fails-on-invalid-utf-8 ()
   "Invalid UTF-8 in text messages and close reasons fails the connection with 1007."
-  (with-recording-ws-server server events
-    (dolist (case `((,(ws-client-frame #x1 (unibyte-string #xff #xfe)) . "Invalid UTF-8")
-                    (,(ws-client-frame #x8 (unibyte-string #x03 #xe8 #xff))
+  (hst-with-recording-ws-server server events
+    (dolist (case `((,(hst-ws-client-frame #x1 (unibyte-string #xff #xfe)) . "Invalid UTF-8")
+                    (,(hst-ws-client-frame #x8 (unibyte-string #x03 #xe8 #xff))
                      . "Invalid UTF-8 in close reason")))
       (setq events nil)
-      (with-raw-connection conn server
-        (ws-raw-upgrade conn)
-        (ws-raw-send conn (car case))
-        (ws-await-closed conn)
-        (should-not (ws-events events 'message))
-        (should (equal (ws-events events 'close) `((1007 ,(cdr case)))))
+      (hst-with-raw-connection conn server
+        (hst-ws-raw-upgrade conn)
+        (process-send-string conn (car case))
+        (hst-ws-await-closed conn)
+        (should-not (hst-ws-events events 'message))
+        (should (equal (hst-ws-events events 'close) `((1007 ,(cdr case)))))
         ;; Close frame with code 1007
-        (should (string-prefix-p (unibyte-string #x88) (ws-raw-received conn)))
+        (should (string-prefix-p (unibyte-string #x88) (hst-raw-received conn 0)))
         (should (string-prefix-p (unibyte-string #x03 #xef)
-                                 (substring (ws-raw-received conn) 2)))))))
+                                 (substring (hst-raw-received conn 0) 2)))))))
 
 ;;; Closing and failing connections
 
 (ert-deftest http-server-ws-protocol-errors-drop-later-frames ()
   "Protocol errors fail the connection with 1002 and drop all frames after them."
-  (with-recording-ws-server server events
+  (hst-with-recording-ws-server server events
     (dolist (case `((,(unibyte-string #x81 #x01 ?x) . "Client frame not masked")
-                    (,(ws-client-frame #x0 "x") . "Continuation without start")
-                    (,(concat (ws-client-frame #x1 "a" :fin nil) (ws-client-frame #x1 "b"))
+                    (,(hst-ws-client-frame #x0 "x") . "Continuation without start")
+                    (,(concat (hst-ws-client-frame #x1 "a" :fin nil) (hst-ws-client-frame #x1 "b"))
                      . "Interleaved data frame")))
       (setq events nil)
-      (with-raw-connection conn server
-        (ws-raw-upgrade conn)
+      (hst-with-raw-connection conn server
+        (hst-ws-raw-upgrade conn)
         ;; RFC 6455 §7.1.7: A valid message in the same chunk after the
         ;; error must not be processed
-        (ws-raw-send conn (concat (car case) (ws-client-frame #x1 "after")))
-        (ws-await-closed conn)
-        (should-not (ws-events events 'message))
-        (should (equal (ws-events events 'close) `((1002 ,(cdr case)))))))))
+        (process-send-string conn (concat (car case) (hst-ws-client-frame #x1 "after")))
+        (hst-ws-await-closed conn)
+        (should-not (hst-ws-events events 'message))
+        (should (equal (hst-ws-events events 'close) `((1002 ,(cdr case)))))))))
 
 (ert-deftest http-server-ws-handles-client-close-frames ()
   "Client close frames with valid or no codes are echoed, others fail with 1002."
-  (with-recording-ws-server server events
+  (hst-with-recording-ws-server server events
     (cl-flet ((close-with (payload)
                 (setq events nil)
-                (with-raw-connection conn server
-                  (ws-raw-upgrade conn)
-                  (ws-raw-send conn (ws-client-frame #x8 payload))
-                  (ws-await (not (process-live-p conn)))
-                  (ws-raw-received conn))))
+                (hst-with-raw-connection conn server
+                  (hst-ws-raw-upgrade conn)
+                  (process-send-string conn (hst-ws-client-frame #x8 payload))
+                  (hst-wait-for (not (process-live-p conn)))
+                  (hst-raw-received conn 0))))
       ;; RFC 6455 §7.4.1: 1005 must not be sent in a close frame
       (should (string-prefix-p (unibyte-string #x88 #x00) (close-with "")))
-      (should (equal (ws-events events 'close) '((1005 ""))))
+      (should (equal (hst-ws-events events 'close) '((1005 ""))))
       (dolist (code '(1000 1003 1007 3000 4999))
         (let ((code-bytes (unibyte-string (ash code -8) (logand code #xff))))
           (should (string-prefix-p (concat (unibyte-string #x88 #x02) code-bytes)
                                    (close-with code-bytes)))
-          (should (equal (ws-events events 'close) `((,code ""))))))
+          (should (equal (hst-ws-events events 'close) `((,code ""))))))
       (dolist (code '(1004 1005 1016 5000))
         (let ((received (close-with (unibyte-string (ash code -8) (logand code #xff)))))
           ;; Close frame with code 1002
           (should (string-prefix-p (unibyte-string #x88) received))
           (should (string-prefix-p (unibyte-string #x03 #xea) (substring received 2)))
-          (should (equal (ws-events events 'close)
+          (should (equal (hst-ws-events events 'close)
                          `((1002 ,(format "Invalid close code %d" code))))))))))
 
 (ert-deftest http-server-ws-server-initiated-close-reports-client-code ()
   "A server close reports the client's code if it replies and 1006 if it disconnects."
   (dolist (reply-p '(t nil))
-    (with-recording-ws-server server events
-      (with-raw-connection conn server
-        (ws-raw-upgrade conn)
-        (ws-await (ws-events events 'open))
-        (let ((server-conn (caar (ws-events events 'open))))
+    (hst-with-recording-ws-server server events
+      (hst-with-raw-connection conn server
+        (hst-ws-raw-upgrade conn)
+        (hst-wait-for (hst-ws-events events 'open))
+        (let ((server-conn (caar (hst-ws-events events 'open))))
           (http-server-ws-close server-conn 1001 "going away")
-          (ws-await (length> (ws-raw-received conn) 0))
+          (hst-wait-for (length> (hst-raw-received conn 0) 0))
           (should (string-prefix-p (concat (unibyte-string #x88 12 #x03 #xe9) "going away")
-                                   (ws-raw-received conn)))
+                                   (hst-raw-received conn 0)))
           (if reply-p
               (progn
-                (ws-raw-send conn (ws-client-frame #x8 (unibyte-string #x03 #xe8)))
-                (ws-await-closed conn)
+                (process-send-string conn (hst-ws-client-frame #x8 (unibyte-string #x03 #xe8)))
+                (hst-ws-await-closed conn)
                 ;; No echo of the client's close frame
                 (should-not (string-prefix-p (unibyte-string #x88)
-                                             (substring (ws-raw-received conn) 14)))
-                (should (equal (ws-events events 'close) '((1000 "")))))
+                                             (substring (hst-raw-received conn 0) 14)))
+                (should (equal (hst-ws-events events 'close) '((1000 "")))))
             (delete-process conn)
-            (ws-await (ws-events events 'close))
+            (hst-wait-for (hst-ws-events events 'close))
             (accept-process-output nil 0.1)
-            (should (equal (ws-events events 'close) '((1006 "")))))
+            (should (equal (hst-ws-events events 'close) '((1006 "")))))
           ;; Sending after `http-server-ws-close' is a bug in the caller
           (should-error (http-server-ws-send server-conn 'text "x")
                         :type 'http-server-ws-error)
@@ -821,14 +750,14 @@ rejected request reaches the handler or gets a status other than 403."
   (dolist (lose-connection
            (list #'delete-process
                  ;; Unmasked frame: protocol error
-                 (lambda (conn) (ws-raw-send conn (unibyte-string #x81 #x01 ?x)))))
-    (with-recording-ws-server server events
-      (with-raw-connection conn server
-        (ws-raw-upgrade conn)
-        (ws-await (ws-events events 'open))
-        (let ((server-conn (caar (ws-events events 'open))))
+                 (lambda (conn) (process-send-string conn (unibyte-string #x81 #x01 ?x)))))
+    (hst-with-recording-ws-server server events
+      (hst-with-raw-connection conn server
+        (hst-ws-raw-upgrade conn)
+        (hst-wait-for (hst-ws-events events 'open))
+        (let ((server-conn (caar (hst-ws-events events 'open))))
           (funcall lose-connection conn)
-          (ws-await (ws-events events 'close))
+          (hst-wait-for (hst-ws-events events 'close))
           (should-error (http-server-ws-send server-conn 'text "x")
                         :type 'http-server-client-disconnected)
           (should-error (http-server-ws-ping server-conn)
@@ -836,39 +765,38 @@ rejected request reaches the handler or gets a status other than 403."
 
 (ert-deftest http-server-ws-close-rejects-long-reason ()
   "An overlong close reason signals an error and leaves the connection open."
-  (with-recording-ws-server server events
-    (with-raw-connection conn server
-      (ws-raw-upgrade conn)
-      (ws-await (ws-events events 'open))
-      (let ((server-conn (caar (ws-events events 'open))))
+  (hst-with-recording-ws-server server events
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (hst-wait-for (hst-ws-events events 'open))
+      (let ((server-conn (caar (hst-ws-events events 'open))))
         (should-error (http-server-ws-close server-conn 1000 (make-string 124 ?x))
                       :type 'http-server-ws-error)
         (http-server-ws-send server-conn 'text "still open")
-        (ws-await (length> (ws-raw-received conn) 0))
+        (hst-wait-for (length> (hst-raw-received conn 0) 0))
         (should (string-prefix-p (concat (unibyte-string #x81 10) "still open")
-                                 (ws-raw-received conn)))
+                                 (hst-raw-received conn 0)))
         (with-current-buffer (process-buffer conn)
           (erase-buffer))
         ;; 2 bytes for the code and 123 for the reason are the maximum
         (http-server-ws-close server-conn 1000 (make-string 123 ?x))
-        (ws-await (length> (ws-raw-received conn) 0))
-        (should (string-prefix-p (unibyte-string #x88 125) (ws-raw-received conn)))))))
+        (hst-wait-for (length> (hst-raw-received conn 0) 0))
+        (should (string-prefix-p (unibyte-string #x88 125) (hst-raw-received conn 0)))))))
 
 (ert-deftest http-server-ws-on-close-on-server-stop ()
   ":on-close gets 1006 when the server stops, and the log blames the server."
   (let* ((close-calls nil)
-         (server (http-server-start
+         (server (hst-start
                   :kill-log-buffer nil
                   :on-upgrade (http-server-ws-on-upgrade
                                (lambda (_req)
                                  (list :on-message #'ignore
                                        :on-close (lambda (_conn code _reason)
-                                                   (push code close-calls)))))
-                  :log-level 'trace))
+                                                   (push code close-calls)))))))
          (log-buffer (http-server-log-buffer server)))
     (unwind-protect
-        (with-raw-connection conn server
-          (ws-raw-upgrade conn)
+        (hst-with-raw-connection conn server
+          (hst-ws-raw-upgrade conn)
           (http-server-stop server)
           (accept-process-output nil 0.1)
           (should (equal close-calls '(1006)))
