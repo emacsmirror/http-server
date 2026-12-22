@@ -1243,6 +1243,35 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
       (http-server-stop server)
       (should (equal (plist-get state :aborts) '(server))))))
 
+(ert-deftest http-server-stop-completes-after-quit-in-on-abort ()
+  "Quitting abort functions neither prevent other calls nor any cleanup."
+  (let ((calls 0) connections quit)
+    (hst-with-server server (hst-start
+                             :on-request (lambda (request _send-response)
+                                           (dotimes (_ 2)
+                                             (http-server-on-abort
+                                              request
+                                              (lambda (_reason)
+                                                (cl-incf calls)
+                                                (signal 'quit nil))))
+                                           (push (plist-get request :connection) connections)))
+      (hst-with-raw-connection first server
+        (hst-with-raw-connection second server
+          (process-send-string first (hst-raw-request "GET" "/"))
+          (process-send-string second (hst-raw-request "GET" "/"))
+          (hst-wait-for (length= connections 2))
+          (let ((buffers (mapcar #'process-buffer connections)))
+            (condition-case nil
+                (http-server-stop server)
+              (quit (setq quit t)))
+            (should quit)
+            (should (= calls 4))
+            (should-not (process-live-p server))
+            (should-not (buffer-live-p (http-server-log-buffer server)))
+            (should-not (seq-some #'buffer-live-p buffers)))
+          (should (hst-raw-closed-p first))
+          (should (hst-raw-closed-p second)))))))
+
 (ert-deftest http-server-on-abort-calls-all-functions-in-order ()
   "A client disconnect before the handler responds calls all abort functions.
 

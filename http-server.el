@@ -507,13 +507,16 @@ See Section 3.2.2 of RFC 3986."
 
 (defun http-server-stop (server)
   "Stop SERVER: Close the network socket, all connections and delete buffers."
-  ;; Close connections first for a graceful shutdown
-  (http-server--close-connections server)
-  (delete-process server)
-  (when-let* (((process-get server :kill-log-buffer))
-              (log-buffer (process-get server :log-buffer))
-              ((buffer-live-p log-buffer)))
-    (kill-buffer log-buffer)))
+  ;; Close connections first for a graceful shutdown, but finish even if
+  ;; an on-abort function quits
+  (unwind-protect
+      (http-server--close-connections server)
+    ;; The server sentinel closes any remaining connections
+    (delete-process server)
+    (when-let* (((process-get server :kill-log-buffer))
+                (log-buffer (process-get server :log-buffer))
+                ((buffer-live-p log-buffer)))
+      (kill-buffer log-buffer))))
 
 (defun http-server--server-sentinel (server event)
   "Log EVENT and close all connections to SERVER."
@@ -526,10 +529,17 @@ See Section 3.2.2 of RFC 3986."
     (http-server--close-connections server)))
 
 (defun http-server--close-connections (server)
-  "Close all connections to SERVER."
-  (dolist (proc (process-list))
-    (when (eq (process-get proc :server) server)
-      (http-server--close-connection proc))))
+  "Close all connections to SERVER.
+
+If an on-abort function quits, quit after closing all connections."
+  (let (quit)
+    (dolist (proc (process-list))
+      (when (eq (process-get proc :server) server)
+        (condition-case err
+            (http-server--close-connection proc)
+          (quit (setq quit err)))))
+    (when quit
+      (signal (car quit) (cdr quit)))))
 
 (defun http-server-on-abort (request function)
   "Call FUNCTION if REQUEST ends without a complete response.
@@ -607,9 +617,11 @@ MESSAGE contains additional information."
 (defun http-server--close-connection (proc)
   "Close connection PROC: delete the process and its buffers.
 
-Call the :on-abort functions of a request that is still in progress."
+Call the :on-abort functions of a request that is still in progress.  If
+one of them quits, quit after calling the others and cleaning up."
   (let* ((exchange (process-get proc :exchange))
-         (on-abort (and exchange (reverse (http-server--exchange-on-abort exchange)))))
+         (on-abort (and exchange (reverse (http-server--exchange-on-abort exchange))))
+         (quit nil))
     ;; `delete-process' runs the sentinel, which calls this function
     ;; again
     (when exchange
@@ -628,11 +640,14 @@ Call the :on-abort functions of a request that is still in progress."
           (error
            (http-server--log proc
              (error (format "Error in on-abort function: %s"
-                            (error-message-string err)))))))))
-  (when-let* (((process-get proc :kill-connection-buffers))
-              (buffer (process-buffer proc))
-              ((buffer-live-p buffer)))
-    (kill-buffer buffer)))
+                            (error-message-string err)))))
+          (quit (setq quit err)))))
+    (when-let* (((process-get proc :kill-connection-buffers))
+                (buffer (process-buffer proc))
+                ((buffer-live-p buffer)))
+      (kill-buffer buffer))
+    (when quit
+      (signal (car quit) (cdr quit)))))
 
 (defun http-server--connection-close-p (headers)
   "Return non-nil if HEADERS contain any Connection header with close."
