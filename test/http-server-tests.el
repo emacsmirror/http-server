@@ -809,8 +809,7 @@ xyz\r
       (let ((first (hst-raw-get conn "/first")))
         (should (equal (hst-raw-body first) "/first"))
         (should-not (hst-raw-header first "Connection")))
-      (should (equal (hst-raw-body (hst-raw-get conn "/second")) "/second"))
-      (should-not (hst-raw-closed-p conn)))))
+      (should (equal (hst-raw-body (hst-raw-get conn "/second")) "/second")))))
 
 (ert-deftest http-server-numbers-requests-per-connection ()
   "Request IDs count from 1 on each connection."
@@ -833,8 +832,7 @@ xyz\r
                                                       `(:status OK :body ,(plist-get request :path)))))
     (hst-with-raw-connection conn server
       (should (equal (hst-raw-body (hst-raw-get conn "/first")) "/first"))
-      (should (equal (hst-raw-body (hst-raw-get conn "/second")) "/second"))
-      (should-not (hst-raw-closed-p conn)))))
+      (should (equal (hst-raw-body (hst-raw-get conn "/second")) "/second")))))
 
 (ert-deftest http-server-keeps-connection-alive-after-chunked-body ()
   (hst-with-server server (hst-start
@@ -893,6 +891,7 @@ xyz\r
     (hst-with-request-errors-ignored
       (hst-with-raw-connection conn server
         (should (= (hst-raw-status (hst-raw-get conn "/")) 500))
+        ;; The connection is still usable
         (should (= (hst-raw-status (hst-raw-get conn "/")) 500))))))
 
 (ert-deftest http-server-keeps-connection-alive-after-invalid-async-response ()
@@ -905,7 +904,8 @@ xyz\r
         (let ((response (hst-raw-get conn "/")))
           (should (= (hst-raw-status response) 500))
           (should-not (hst-raw-header response "Connection")))
-        (should-not (hst-raw-closed-p conn))))))
+        ;; Handling the error twice would have closed the connection
+        (should (= (hst-raw-status (hst-raw-get conn "/")) 500))))))
 
 (ert-deftest http-server-closes-connection-on-error-after-headers ()
   (hst-with-server server (hst-start
@@ -939,7 +939,8 @@ xyz\r
               (http-server-stop server)
               (should (hst-raw-closed-p idle))
               (should (hst-raw-closed-p pending))
-              (should-not (hst-raw-closed-p other)))))))))
+              ;; Connections to other servers stay open
+              (should (= (hst-raw-status (hst-raw-get other "/")) 200)))))))))
 
 (ert-deftest http-server-killing-log-buffer-closes-connections ()
   (hst-with-server server (http-server-start :on-request (lambda (_request) '(:status OK)))
@@ -964,6 +965,42 @@ xyz\r
     (let ((log-buffer (current-buffer)))
       (http-server-stop (http-server-start :log-buffer log-buffer))
       (should (buffer-live-p log-buffer)))))
+
+(ert-deftest http-server-keeps-connection-alive-after-second-send-response ()
+  "A handler error after the response does not drop pipelined requests."
+  (hst-with-server server (hst-start
+                           :on-request (lambda (request send-response)
+                                         (let ((path (plist-get request :path)))
+                                           (funcall send-response `(:status OK :body ,path))
+                                           (when (equal path "/a")
+                                             (funcall send-response '(:status OK :body "twice"))))))
+    (hst-with-request-errors-ignored
+      (hst-with-raw-connection conn server
+        (process-send-string conn (concat (hst-raw-request "GET" "/a")
+                                          (hst-raw-request "GET" "/b")))
+        (should (equal (hst-raw-body (hst-raw-read-response conn)) "/a"))
+        (should (equal (hst-raw-body (hst-raw-read-response conn)) "/b"))))))
+
+(ert-deftest http-server-handler-error-does-not-abort-next-request ()
+  "An error in a handler that already responded leaves the next request alone."
+  (let (send-b)
+    (hst-with-server server (hst-start
+                             :on-request (lambda (request send-response)
+                                           (if (equal (plist-get request :path) "/b")
+                                               (setq send-b send-response)
+                                             (funcall send-response '(:status OK :body "/a"))
+                                             ;; Handle /b while the handler of /a is still running
+                                             (hst-wait-for send-b)
+                                             (error "Boom"))))
+      (hst-with-request-errors-ignored
+        (hst-with-raw-connection conn server
+          (process-send-string conn (concat (hst-raw-request "GET" "/a")
+                                            (hst-raw-request "GET" "/b")))
+          (should (equal (hst-raw-body (hst-raw-read-response conn)) "/a"))
+          (hst-wait-for send-b)
+          (should (equal (hst-raw-received conn) ""))
+          (funcall send-b '(:status OK :body "/b"))
+          (should (equal (hst-raw-body (hst-raw-read-response conn)) "/b")))))))
 
 ;;; Request order
 

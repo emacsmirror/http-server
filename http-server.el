@@ -668,16 +668,36 @@ Return the ID of the new request."
       (when (http-server--request-pending-p proc)
         (run-at-time 0 nil #'http-server--process-request proc)))))
 
-(defun http-server--abort-response (proc err)
-  "Abort the response on PROC because of error ERR.
+(defun http-server--abort-response (proc status)
+  "Abort the incomplete response on PROC.
 
-If the client is awaiting a response, send an appropriate error response
-for ERR.  If they are not awaiting a response, or the error occurred
-while sending a response, close the connection to avoid leaving the
-connection in an invalid state."
-  ;; Prevent aborting twice in case of nested error handlers
-  (unless (eq err (process-get proc :aborted-error))
-    (process-put proc :aborted-error err)
+If the client is awaiting a response, send an error response with
+STATUS.  Otherwise, close the connection to avoid leaving it in an
+invalid state."
+  (if (eq (process-get proc :state) 'awaiting-response)
+      (condition-case nil
+          (http-server--write-response proc `(:status ,status))
+        (error (http-server--close-connection proc)))
+    (http-server--close-connection proc)))
+
+(defun http-server--response-complete-p (proc request-id)
+  "Return non-nil if the response to request REQUEST-ID on PROC is complete."
+  (let ((current-id (process-get proc :request-id)))
+    (or (< request-id current-id)
+        (and (= request-id current-id)
+             (eq (process-get proc :state) 'idle)))))
+
+(defun http-server--handle-error (proc request-id err)
+  "Handle error ERR while processing request REQUEST-ID on PROC.
+
+REQUEST-ID is nil if the error occurred before the request got an ID.
+
+Log ERR and abort the response unless it is already complete.  In that
+case, the connection is in a valid state and might be handling the next
+request."
+  ;; Prevent handling errors twice in case of nested error handlers
+  (unless (eq err (process-get proc :handled-error))
+    (process-put proc :handled-error err)
     (let ((bad-request (memq 'http-server-bad-request (get (car err) 'error-conditions))))
       (if bad-request
           (http-server--log proc
@@ -687,12 +707,9 @@ connection in an invalid state."
                          (http-server--prefix-lines
                           "| "
                           (http-server--log-fill (error-message-string err)))))))
-      (if (eq (process-get proc :state) 'awaiting-response)
-          (let ((status (if bad-request 'Bad-Request 'Internal-Server-Error)))
-            (condition-case nil
-                (http-server--write-response proc `(:status ,status))
-              (error (http-server--close-connection proc))))
-        (http-server--close-connection proc)))))
+      (unless (and request-id (http-server--response-complete-p proc request-id))
+        (http-server--abort-response
+         proc (if bad-request 'Bad-Request 'Internal-Server-Error))))))
 
 (defun http-server--request-filter (proc chunk)
   "Handle client connection PROC receiving CHUNK."
@@ -714,94 +731,97 @@ unless PROC is idle.  Otherwise, the next request stays in the buffer
 until the current one has been processed."
   (when (and (process-live-p proc)
              (eq (process-get proc :state) 'idle))
-    (process-put proc :aborted-error nil)
-    (handler-bind
-        ;; Last resort response in case request handling gets
-        ;; interrupted by an error or keyboard-quit.
-        (((error quit) (lambda (err) (http-server--abort-response proc err))))
-      (pcase (with-current-buffer (process-buffer proc)
-               (http-server--parse-http-request))
-        ('incomplete
-         (http-server--log proc (trace "Request incomplete")))
+    (process-put proc :handled-error nil)
+    (let (request-id)
+      (handler-bind
+          ;; Last resort response in case request handling gets
+          ;; interrupted by an error or keyboard-quit.
+          (((error quit) (lambda (err) (http-server--handle-error proc request-id err))))
+        (pcase (with-current-buffer (process-buffer proc)
+                 (http-server--parse-http-request))
+          ('incomplete
+           (http-server--log proc (trace "Request incomplete")))
 
-        ;; Parsing failed
-        (`(,(and status (pred (not keywordp))) . ,context)
-         (http-server--log proc
-           (debug (format "Request parsing failed: %s" context))
-           (trace (with-current-buffer (process-buffer proc)
-                    (http-server--log-fill (http-server--log-escape (buffer-string))))))
-         ;; We cannot know where the next request would start
-         (http-server--send-response
-          proc (http-server--begin-response proc nil t) `(:status ,status)))
+          ;; Parsing failed
+          (`(,(and status (pred (not keywordp))) . ,context)
+           (http-server--log proc
+             (debug (format "Request parsing failed: %s" context))
+             (trace (with-current-buffer (process-buffer proc)
+                      (http-server--log-fill (http-server--log-escape (buffer-string))))))
+           ;; We cannot know where the next request would start
+           (http-server--send-response
+            proc (setq request-id (http-server--begin-response proc nil t))
+            `(:status ,status)))
 
-        ;; Parsing succeeded
-        (raw-request
-         (http-server--log proc
-           (info
-            (format "> %s %s"
-                    (plist-get raw-request :method)
-                    (http-server--log-escape (plist-get raw-request :target))))
-           (debug
-            (http-server--prefix-lines
-             "> "
-             (mapconcat (lambda (header) (format "%s: %s" (car header) (cdr header)))
-                        (plist-get raw-request :headers) "\n")))
-           (trace
-            (if-let* ((body (plist-get raw-request :body)))
-                (http-server--prefix-lines
-                 "> "
-                 (concat "\n"
-                         (http-server--log-fill (http-server--log-escape body))))
-              "No message body")))
-         ;; Delete request bytes from buffer to prepare parsing
-         ;; pipelined requests or upgraded connection data
-         (with-current-buffer (process-buffer proc)
-           (delete-region (point-min) (point))
-           (set-marker (process-mark proc) (point-max)))
-         (pcase (http-server--structure-request proc raw-request)
-           ;; Structuring failed
-           (`(,(and status (pred (not keywordp))) . ,context)
-            (http-server--log proc
-              (debug (format "Could not decode request: %s" context)))
-            ;; Reject invalid or disallowed requests
-            (http-server--send-response
-             proc (http-server--begin-response proc nil t) `(:status ,status)))
+          ;; Parsing succeeded
+          (raw-request
+           (http-server--log proc
+             (info
+              (format "> %s %s"
+                      (plist-get raw-request :method)
+                      (http-server--log-escape (plist-get raw-request :target))))
+             (debug
+              (http-server--prefix-lines
+               "> "
+               (mapconcat (lambda (header) (format "%s: %s" (car header) (cdr header)))
+                          (plist-get raw-request :headers) "\n")))
+             (trace
+              (if-let* ((body (plist-get raw-request :body)))
+                  (http-server--prefix-lines
+                   "> "
+                   (concat "\n"
+                           (http-server--log-fill (http-server--log-escape body))))
+                "No message body")))
+           ;; Delete request bytes from buffer to prepare parsing
+           ;; pipelined requests or upgraded connection data
+           (with-current-buffer (process-buffer proc)
+             (delete-region (point-min) (point))
+             (set-marker (process-mark proc) (point-max)))
+           (pcase (http-server--structure-request proc raw-request)
+             ;; Structuring failed
+             (`(,(and status (pred (not keywordp))) . ,context)
+              (http-server--log proc
+                (debug (format "Could not decode request: %s" context)))
+              ;; Reject invalid or disallowed requests
+              (http-server--send-response
+               proc (setq request-id (http-server--begin-response proc nil t))
+               `(:status ,status)))
 
-           ;; Structuring succeeded
-           (request
-            (cond*
-             ((bind* (request-id (http-server--begin-response
-                                  proc request (http-server--connection-close-p
-                                                (plist-get request :headers))))
-                     (on-upgrade (process-get proc :on-upgrade))
-                     (on-request (process-get proc :on-request))))
-             ;; Any request could be an Upgrade request, so check that first
-             ((and on-upgrade (alist-get 'Upgrade (plist-get request :headers)))
-              (funcall on-upgrade proc request
-                       (lambda (response)
-                         (http-server--send-response
-                          proc request-id response
-                          :upgrade (pcase (plist-get response :status)
-                                     (101 t)
-                                     ('Switching-Protocols t)
-                                     ((and (pred stringp)
-                                           (pred (string-prefix-p "101 "))) t))))))
-             (on-request
-              (pcase (func-arity on-request)
-                (`(1 . 1)
-                 (http-server--send-response
-                  proc request-id (funcall on-request request)))
-                (`(2 . 2)
-                 (funcall on-request
-                          request
-                          (lambda (response)
-                            (http-server--send-response proc request-id response))))
-                (arity
-                 (signal 'http-server-error
-                         `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
-                           "but accepts " ,arity)))))
-             (t
-              (http-server--send-response proc request-id '(:status Not-Found)))))))))))
+             ;; Structuring succeeded
+             (request
+              (setq request-id (http-server--begin-response
+                                proc request (http-server--connection-close-p
+                                              (plist-get request :headers))))
+              (cond*
+               ((bind* (on-upgrade (process-get proc :on-upgrade))
+                       (on-request (process-get proc :on-request))))
+               ;; Any request could be an Upgrade request, so check that first
+               ((and on-upgrade (alist-get 'Upgrade (plist-get request :headers)))
+                (funcall on-upgrade proc request
+                         (lambda (response)
+                           (http-server--send-response
+                            proc request-id response
+                            :upgrade (pcase (plist-get response :status)
+                                       (101 t)
+                                       ('Switching-Protocols t)
+                                       ((and (pred stringp)
+                                             (pred (string-prefix-p "101 "))) t))))))
+               (on-request
+                (pcase (func-arity on-request)
+                  (`(1 . 1)
+                   (http-server--send-response
+                    proc request-id (funcall on-request request)))
+                  (`(2 . 2)
+                   (funcall on-request
+                            request
+                            (lambda (response)
+                              (http-server--send-response proc request-id response))))
+                  (arity
+                   (signal 'http-server-error
+                           `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
+                             "but accepts " ,arity)))))
+               (t
+                (http-server--send-response proc request-id '(:status Not-Found))))))))))))
 
 (defun http-server--request-sentinel (proc event)
   "Handle PROC receiving an EVENT."
@@ -1192,7 +1212,7 @@ the response, for example to switch protocols after 101 Switching
 Protocols.
 
 Signal an error if PROC is not awaiting a response to REQUEST-ID.  Any
-other error aborts the response, see `http-server--abort-response'."
+other error aborts the response, see `http-server--handle-error'."
   (let ((current-id (process-get proc :request-id)))
     (cond
      ((not (eql request-id current-id))
@@ -1205,7 +1225,7 @@ other error aborts the response, see `http-server--abort-response'."
   ;; Asynchronous responses are potentially outside of the error
   ;; handler in `http-server--process-request', so establish a new one
   (handler-bind
-      (((error quit) (lambda (err) (http-server--abort-response proc err))))
+      (((error quit) (lambda (err) (http-server--handle-error proc request-id err))))
     (http-server--write-response proc response :upgrade upgrade)))
 
 (defconst http-server--status-line-regexp
