@@ -89,7 +89,7 @@ Stop it with:
 
   By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Requests with other methods get =501 Not Implemented=.
 
-  UNKNOWN-HEADER-FUNCTION is called as ~(funcall UNKNOWN-HEADER-FUNCTION NAME)~ for each header not in ~http-server-headers~ or EXTRA-HEADERS, where NAME is the raw header name string. It must return ~nil~ to drop the header or a symbol or string to use as the header name. The default is ~#'ignore~, which drops all unknown headers. Use ~#'identity~ to keep them as strings.
+  UNKNOWN-HEADER-FUNCTION is called as ~(funcall UNKNOWN-HEADER-FUNCTION NAME)~ for each header not in ~http-server-headers~ or EXTRA-HEADERS, where NAME is the raw header name string. It must return ~nil~ to drop the header or a symbol or string to use as the header name. The default is ~#'ignore~, which drops all unknown headers. Use ~#'identity~ to keep them as strings or ~#'downcase~ to keep them as lowercase strings, so that ~(assoc "x-request-id" headers)~ finds them regardless of the client's spelling. For header names known in advance, it is always preferable to pass them as EXTRA-HEADERS.
 
 - Function: http-server-stop server ::
 
@@ -185,14 +185,13 @@ Your request handler must respond with a plist with the following optional keys:
 
 ~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. Interim 1xx statuses are not allowed, except =101 Switching Protocols= in responses from ~:on-upgrade~. If ~:status~ is omitted, the server responds with the ~:default-status~ configured in ~http-server-start~ (which defaults to ~OK~). See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
 
-~:headers~ is an alist of ~(NAME . VALUE)~ pairs where NAME is a symbol and VALUE is a string, for example:
+~:headers~ is an alist of ~(NAME . VALUE)~ pairs where VALUE is a string and NAME is a symbol from ~http-server-headers~ or ~:extra-headers~, or a string for other headers not known in advance, for example:
 
 #+begin_src emacs-lisp
   '((Content-Type . "application/json")
-    (Cache-Control . "no-cache"))
+    (Cache-Control . "no-cache")
+    ("X-Proxied-Request-Id" . "42"))
 #+end_src
-
-Field names are case-insensitive, but spelling them in the idiomatic =Header-Case= is preferred. Field names other than symbols are an error and send =500 Internal Server Error= to the client.
 
 To send a field several times, set multiple entries. For example, set multiple cookies with
 

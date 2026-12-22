@@ -154,6 +154,13 @@
 See URL `https://www.iana.org/assignments/http-fields/http-fields.xhtml'
 for the official registry.")
 
+(defconst http-server--field-name-regexp
+  (rx string-start
+      (one-or-more (or ?! ?# ?$ ?% ?& ?' ?* ?+ ?- ?. ?^ ?_ ?` ?| ?~
+                       digit (any "a-z" "A-Z")))
+      string-end)
+  "Regexp matching valid header field names.")
+
 ;;; Logging
 
 (eval-and-compile
@@ -304,21 +311,21 @@ response status either as an integer code like 404, a symbol such as
 non-standard status codes.  1xx statuses are not allowed, except 101 in
 responses from ON-UPGRADE.  If STATUS is not given, respond with
 DEFAULT-STATUS.  HEADERS is again an alist of (NAME . VALUE) header
-fields where NAME is a symbol and VALUE is a string.  Names are
-case-insensitive, but Header-Case such as \\='Content-Type is preferred.
-Repeat an entry to send a field multiple times, e.g. Set-Cookie.  The
-server sends Content-Length or Transfer-Encoding fields according to
-BODY, so HEADERS must not contain them.  BODY is either a string or a
-function that will be called as (funcall BODY SEND-CHUNK).  A unibyte
-string is sent as-is and a multibyte string encoded as UTF-8.
-SEND-CHUNK lets BODY send the message body asynchronously in multiple
-chunks.  Call as (funcall SEND-CHUNK CHUNK :last LAST) where CHUNK is a
-string that is sent like a string BODY, so encoded as UTF-8 if it is
-multibyte.  By default, the response stays open for more chunks.  If
-LAST is t, it is the last chunk and the response is finalized.  The
-response to a HEAD request has the headers of the equivalent GET
-response but never a message body, so BODY is not sent and a BODY
-function is not called.
+fields.  Like in requests, NAME is a symbol in `http-server-headers' or
+EXTRA-HEADERS such as \\='Content-Type, or a string for other headers.
+VALUE is always a string.  Repeat an entry to send a field multiple
+times, e.g. Set-Cookie.  The server sends Content-Length or
+Transfer-Encoding fields according to BODY, so HEADERS must not contain
+them.  BODY is either a string or a function that will be called
+as (funcall BODY SEND-CHUNK).  A unibyte string is sent as-is and a
+multibyte string encoded as UTF-8.  SEND-CHUNK lets BODY send the
+message body asynchronously in multiple chunks.  Call as (funcall
+SEND-CHUNK CHUNK :last LAST) where CHUNK is a string that is sent like a
+string BODY, so encoded as UTF-8 if it is multibyte.  By default, the
+response stays open for more chunks.  If LAST is t, it is the last chunk
+and the response is finalized.  The response to a HEAD request has the
+headers of the equivalent GET response but never a message body, so BODY
+is not sent and a BODY function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
@@ -372,7 +379,8 @@ NAME) for each header not in `http-server-headers' or EXTRA-HEADERS,
 where NAME is the raw header name string.  It must return nil to drop
 the header or a symbol or string to use as the header name.  The default
 is #\\='ignore, which drops all unknown headers.  Use #\\='identity to
-keep them as strings."
+keep them as strings or #\\='downcase to keep them as lowercase strings
+for lookups with `assoc'."
   (unless (or (null log-level) (memq log-level http-server--log-levels))
     (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
   (cl-check-type server-name (or null string))
@@ -394,6 +402,8 @@ keep them as strings."
             (dolist (name http-server-headers)
               (puthash (downcase (symbol-name name)) name h))
             (dolist (name extra-headers h)
+              (unless (string-match-p http-server--field-name-regexp (symbol-name name))
+                (signal 'http-server-error (list (format "Invalid extra header %S" name))))
               (let* ((key (downcase (symbol-name name)))
                      (known (gethash key h name)))
                 ;; Only one of the symbols could ever be in a request
@@ -401,6 +411,10 @@ keep them as strings."
                   (signal 'http-server-error
                           (list (format "Extra header %s clashes with %s" name known))))
                 (puthash key name h)))))
+         (known-header-symbols
+          (let ((h (make-hash-table :test 'eq :size (hash-table-count known-headers))))
+            (maphash (lambda (_key name) (puthash name t h)) known-headers)
+            h))
          (known-statuses
           (let ((h (make-hash-table :test 'eq :size (* 2 (length http-server-status-codes-and-phrases)))))
             (dolist (info http-server-status-codes-and-phrases h)
@@ -425,6 +439,7 @@ keep them as strings."
                   :sentinel #'http-server--server-sentinel
                   :plist `( :known-methods ,known-methods
                             :known-headers ,known-headers
+                            :known-header-symbols ,known-header-symbols
                             :unknown-header-function ,unknown-header-function
                             :known-statuses ,known-statuses
                             :on-request ,on-request
@@ -550,6 +565,7 @@ MESSAGE contains additional information."
                   (string-trim-right message))))
   (dolist (keyword '(:known-methods
                      :known-headers
+                     :known-header-symbols
                      :unknown-header-function
                      :known-statuses
                      :allowed-hosts
@@ -602,16 +618,10 @@ Call the :on-abort functions of a request that is still in progress."
               ((buffer-live-p buffer)))
     (kill-buffer buffer)))
 
-(defun http-server--header-name-equal (name string)
-  "Return non-nil if header NAME, a symbol or string, equals STRING.
-
-Header names are case-insensitive, see RFC 9110 §5.1."
-  (string-equal-ignore-case (if (symbolp name) (symbol-name name) name) string))
-
 (defun http-server--connection-close-p (headers)
   "Return non-nil if HEADERS contain any Connection header with close."
   (cl-loop for (name . value) in headers
-           thereis (and (http-server--header-name-equal name "Connection")
+           thereis (and (eq name 'Connection)
                         (member-ignore-case "close" (split-string value "," t "[ \t]*")))))
 
 (defun http-server--begin-response (proc request close)
@@ -1172,7 +1182,7 @@ client has closed or reset the connection."
 RESPONSE is a plist (:status STATUS :headers HEADERS :body BODY) where
 STATUS is either a full status line like \"200 OK\", a symbol denoting
 an HTTP status or a numerical HTTP status code.  HEADERS is an alist of
-\(NAME . VALUE) pairs where NAME is a symbol and
+\(NAME . VALUE) pairs where NAME is a known header symbol or a string and
 VALUE is a string.  BODY is nil, a string, which is encoded as UTF-8 if
 it is multibyte, or a function (funcall BODY SEND-CHUNK) that streams
 the body, see `http-server-start'.
@@ -1202,39 +1212,46 @@ other error aborts the response, see `http-server--abort-response'."
   (rx string-start (= 3 digit) (opt ?\s (* (not (any (?\0 . ?\x08) (?\n . ?\x1f) ?\x7f)))) string-end)
   "Regexp matching valid status lines without the HTTP version.")
 
-(defconst http-server--field-name-regexp
-  (rx string-start
-      (one-or-more (or ?! ?# ?$ ?% ?& ?' ?* ?+ ?- ?. ?^ ?_ ?` ?| ?~
-                       digit (any "a-z" "A-Z")))
-      string-end)
-  "Regexp matching valid header field names.")
-
 (defconst http-server--field-value-regexp
   (rx string-start (* (not (any (?\0 . ?\x08) (?\n . ?\x1f) ?\x7f))) string-end)
   "Regexp matching header field values without line breaks.")
 
-(defun http-server--validate-response-head (status-line headers)
-  "Signal `http-server-error' if STATUS-LINE or HEADERS are invalid.
+(defun http-server--parse-response-headers (proc headers)
+  "Return the response HEADERS in canonical form.
 
-Reject names that are not tokens and control characters other than tab
-in the status line or values, so that handler-provided data, such as
-decoded request paths, cannot split the response.  Also reject response
-framing headers, to make sure they do not mess with the ones the server
-computes."
-  (unless (string-match-p http-server--status-line-regexp status-line)
-    (signal 'http-server-error (list (format "Invalid status line %S" status-line))))
-  (pcase-dolist (`(,name . ,value) headers)
-    (unless (and (symbolp name)
-                 (string-match-p http-server--field-name-regexp (symbol-name name)))
-      (signal 'http-server-error (list (format "Invalid header name %S" name))))
-    (when (or (http-server--header-name-equal name "Content-Length")
-              (http-server--header-name-equal name "Transfer-Encoding"))
-      (signal 'http-server-error
-              (list (format "Header %s is reserved for the server" name))))
-    (unless (and (stringp value)
-                 (string-match-p http-server--field-value-regexp value))
-      (signal 'http-server-error
-              (list (format "Invalid value %S for header %s" value name))))))
+Like request headers in `http-server--structure-headers', string names
+of known headers of PROC become their canonical symbol, e.g.
+`Content-Length', so that they can be compared with `eq'.  Other names
+must be known symbols or token strings.  Signal `http-server-error' for
+invalid names, values with control characters that could split the
+response, and response framing headers, to make sure they do not mess
+with the ones the server computes."
+  (cl-loop
+   with known-symbols = (process-get proc :known-header-symbols)
+   with known-headers = (process-get proc :known-headers)
+   for (name . value) in headers
+   for key = (cond
+              ((gethash name known-symbols) name)
+              ((stringp name)
+               (unless (string-match-p http-server--field-name-regexp name)
+                 (signal 'http-server-error (list (format "Invalid header name %S" name))))
+               (gethash (downcase name) known-headers name))
+              (t
+               (signal 'http-server-error
+                       (list (if-let* (((symbolp name))
+                                       (known (gethash (downcase (symbol-name name))
+                                                       known-headers)))
+                                 (format "Unknown header %s, did you mean %s?" name known)
+                               (format "Unknown header %S, pass it in :extra-headers or as a string"
+                                       name))))))
+   do (when (memq key '(Content-Length Transfer-Encoding))
+        (signal 'http-server-error
+                (list (format "Header %s is reserved for the server" key))))
+   do (unless (and (stringp value)
+                   (string-match-p http-server--field-value-regexp value))
+        (signal 'http-server-error
+                (list (format "Invalid value %S for header %s" value key))))
+   collect (cons key value)))
 
 (cl-defun http-server--write-response (proc response &key upgrade)
   "Write RESPONSE to PROC without checking the state or handling errors.
@@ -1252,10 +1269,15 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
       (signal 'http-server-error
               (list (format "Unknown status %s. Pass a full status line such as \"418 I'm a teapot\" for non-standard status codes."
                             status))))
+    ;; Status lines from :known-statuses are valid, but
+    ;; handler-provided ones could split the response
+    (when (and (stringp status)
+               (not (string-match-p http-server--status-line-regexp status)))
+      (signal 'http-server-error (list (format "Invalid status line %S" status))))
 
-    ;; Validate first, so that the header checks below can rely on
-    ;; symbol names
-    (http-server--validate-response-head status-line headers)
+    ;; Parse into a canonical representation, so that the header
+    ;; checks below can rely on canonical symbol names
+    (setq headers (http-server--parse-response-headers proc headers))
 
     (let ((status-code (and status-line (string-to-number status-line)))
           (close (and (not upgrade)
@@ -1293,20 +1315,15 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
         (setq headers (cons `(Content-Length . "0") headers))))
 
       ;; RFC9110: An origin server with a clock MUST generate a Date header field.
-      (unless (cl-loop for (name . _) in headers
-                       thereis (http-server--header-name-equal name "Date"))
+      (unless (assq 'Date headers)
         (let ((system-time-locale "C"))
           (setq headers (cons (cons 'Date (format-time-string "%a, %d %b %Y %T GMT" nil t))
                               headers))))
 
       ;; Build and send the response header
-      (let* ((header-lines (apply #'append
-                                  (mapcar (lambda (h)
-                                            (list (symbol-name (car h))
-                                                  ": "
-                                                  (cdr h)
-                                                  "\r\n"))
-                                          headers)))
+      (let* ((header-lines (cl-loop for (name . value) in headers
+                                    nconc (list (if (symbolp name) (symbol-name name) name)
+                                                ": " value "\r\n")))
              (response-header (apply #'concat "HTTP/1.1 " status-line "\r\n"
                                      (append header-lines '("\r\n")))))
         (http-server--process-send-string proc response-header)

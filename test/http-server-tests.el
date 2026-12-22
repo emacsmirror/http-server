@@ -737,16 +737,40 @@ xyz\r
                            (lambda (request)
                              (pcase (plist-get request :path)
                                ("/content-length" '(:headers ((Content-Length . "1")) :body "x"))
-                               ("/lowercase" '(:headers ((content-length . "1")) :body "x"))
                                ("/transfer-encoding" '(:headers ((Transfer-Encoding . "chunked")))))))
     (hst-with-request-errors-ignored
       (hst-with-raw-connection conn server
-        (dolist (path '("/content-length" "/lowercase" "/transfer-encoding"))
+        (dolist (path '("/content-length" "/transfer-encoding"))
           (should (= (hst-raw-status (hst-raw-get conn path)) 500)))))))
 
-(ert-deftest http-server-keeps-handler-date-in-any-case ()
+(ert-deftest http-server-response-header-names ()
+  "Like in requests, strings naming known headers become canonical symbols."
   (hst-with-server server (hst-start
-                           :on-request (lambda (_request) '(:headers ((date . "Thu, 01 Jan 1970 00:00:00 GMT")))))
+                           :on-request
+                           (lambda (request)
+                             (pcase (plist-get request :path)
+                               ("/lowercase" '(:headers ((date . "Thu, 01 Jan 1970 00:00:00 GMT"))))
+                               ("/known-string" '(:headers (("date" . "Thu, 01 Jan 1970 00:00:00 GMT"))))
+                               ("/framing-string" '(:headers (("content-length" . "1")) :body "x"))
+                               ("/unknown-symbol" '(:headers ((X-Custom . "1"))))
+                               ("/unknown-string" '(:headers (("X-Custom" . "1")))))))
+    (hst-with-request-errors-ignored
+      (hst-with-raw-connection conn server
+        (dolist (path '("/lowercase" "/framing-string" "/unknown-symbol"))
+          (should (= (hst-raw-status (hst-raw-get conn path)) 500)))
+        ;; Replaces the automatic Date header and uses the canonical spelling
+        (let ((response (hst-raw-get conn "/known-string")))
+          (should (equal (hst-raw-header response "Date") '("Thu, 01 Jan 1970 00:00:00 GMT")))
+          (should (string-search "\r\nDate: " response)))
+        (should (equal (hst-raw-header (hst-raw-get conn "/unknown-string") "X-Custom") '("1"))))))
+  (hst-with-server server (hst-start :on-request (lambda (_request) '(:headers ((X-Custom . "1"))))
+                                     :extra-headers '(X-Custom))
+    (hst-with-raw-connection conn server
+      (should (equal (hst-raw-header (hst-raw-get conn "/") "X-Custom") '("1"))))))
+
+(ert-deftest http-server-keeps-handler-date ()
+  (hst-with-server server (hst-start
+                           :on-request (lambda (_request) '(:headers ((Date . "Thu, 01 Jan 1970 00:00:00 GMT")))))
     (hst-with-raw-connection conn server
       (should (equal (hst-raw-header (hst-raw-get conn "/")
                                      "Date")
@@ -833,14 +857,13 @@ xyz\r
         (should (hst-raw-closed-p conn))))))
 
 (ert-deftest http-server-closes-connection-on-response-connection-close ()
-  (dolist (name '(Connection connection))
-    (hst-with-server server (hst-start
-                             :on-request (lambda (_request)
-                                           `(:status OK :headers ((,name . "close")))))
-      (hst-with-raw-connection conn server
-        (let ((response (hst-raw-get conn "/")))
-          (should (equal (hst-raw-header response "Connection") '("close"))))
-        (should (hst-raw-closed-p conn))))))
+  (hst-with-server server (hst-start
+                           :on-request (lambda (_request)
+                                         '(:status OK :headers ((Connection . "close")))))
+    (hst-with-raw-connection conn server
+      (let ((response (hst-raw-get conn "/")))
+        (should (equal (hst-raw-header response "Connection") '("close"))))
+      (should (hst-raw-closed-p conn)))))
 
 (ert-deftest http-server-closes-connection-after-invalid-request ()
   (hst-with-server server (hst-start :on-request (lambda (_request) '(:status OK)))
@@ -1265,7 +1288,8 @@ They run in order of registration, even if one of them fails."
   (hst-with-server server (hst-start
                            :on-request (lambda (_request)
                                          '( :status "418 I'm a teapot"
-                                            :headers ((X-Custom . "a b\tc") (Empty . "")))))
+                                            :headers ((X-Custom . "a b\tc") (Empty . ""))))
+                           :extra-headers '(X-Custom Empty))
     (should (hst-respond-with (hst-plz-server 'get server "/")
                               :status 418
                               :headers '((X-Custom . "a b\tc"))))))

@@ -342,7 +342,7 @@ First, they are symbols, because comparing symbols is faster than comparing stri
 
 Second, despite the preference for lowercase symbols in Emacs lisp, http-server keeps the canonical spelling for these symbols, because uppercase HTTP methods and capitalized header names are widely recognized and communicate that these are not arbitrary symbols but relate to HTTP communication. In my experience, this made it easier to follow code in packages that use http-server.
 
-The one wrinkle here is that http-server will only accept methods and headers that are known in advance to prevent attackers from driving the host out of memory by interning unlimited symbols. However, http-server has all standard HTTP methods and headers preconfigured and if you need more, you can pass lists of symbols to ~(http-server-start :extra-methods ... :extra-headers ...)~, so you can implement WebDAV on top of http-server.
+The one wrinkle here is that http-server will only accept methods and headers that are known in advance to prevent attackers from driving the host out of memory by interning unlimited symbols. However, http-server has all standard HTTP methods and headers preconfigured and if you need more, you can pass lists of symbols to ~(http-server-start :extra-methods ... :extra-headers ...)~ or accept unknown headers as strings with ~(http-server-start :unknown-header-function #'downcase)~, so you can implement WebDAV on top of http-server.
 
 ** Requests and responses are plists
 
