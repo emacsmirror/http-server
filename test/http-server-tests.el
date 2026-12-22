@@ -475,6 +475,13 @@ xyz\r
   "Signal an error for invalid UTF-8 in a query field."
   (should-error (http-server-decode-query "a=%C3") :type 'http-server-bad-request))
 
+(ert-deftest http-server-decode-query-with-many-escapes-in-linear-time ()
+  "Many percent-escapes in a single field must not take quadratic time."
+  (let ((query (concat "a=" (apply #'concat (make-list 40000 "%4a")))))
+    (should (equal (hst-should-finish-within 0.5
+                     (http-server-decode-query query))
+                   `(("a" . ,(make-string 40000 ?J)))))))
+
 ;;; On-the-network HTTP interactions
 
 (ert-deftest http-server-rejects-unsupported-http-version ()

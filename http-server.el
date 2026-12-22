@@ -1503,9 +1503,15 @@ already closed the connection."
 
 Signal `http-server-bad-request' if the encoded bytes are not valid
 UTF-8."
-  (or (http-server--decode-utf-8 (url-unhex-string string t))
-      (signal 'http-server-bad-request
-              (list (format "Invalid UTF-8 in percent-encoded %S" string)))))
+  ;; `url-unhex-string' takes quadratic time in the number of escapes
+  (let ((bytes (replace-regexp-in-string
+                (rx "%" hex-digit hex-digit)
+                (lambda (escape)
+                  (byte-to-string (string-to-number (substring escape 1) 16)))
+                string t t)))
+    (or (http-server--decode-utf-8 bytes)
+        (signal 'http-server-bad-request
+                (list (format "Invalid UTF-8 in percent-encoded %S" string))))))
 
 (defun http-server-decode-path (path)
   "Decode the raw request PATH into a list of segments.
