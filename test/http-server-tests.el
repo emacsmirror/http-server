@@ -785,7 +785,6 @@ xyz\r
       (let ((first (hst-raw-get conn "/first")))
         (should (equal (hst-raw-body first) "/first"))
         (should-not (hst-raw-header first "Connection")))
-      (should-not (hst-raw-closed-p conn))
       (should (equal (hst-raw-body (hst-raw-get conn "/second")) "/second"))
       (should-not (hst-raw-closed-p conn)))))
 
@@ -822,7 +821,6 @@ xyz\r
                                                      (funcall send-chunk "b" :last t)))))
     (hst-with-raw-connection conn server
       (should (equal (hst-raw-body (hst-raw-get conn "/")) "1\r\na\r\n1\r\nb\r\n0\r\n\r\n"))
-      (should-not (hst-raw-closed-p conn))
       (hst-raw-get conn "/"))))
 
 (ert-deftest http-server-closes-connection-on-request-connection-close ()
@@ -864,7 +862,6 @@ xyz\r
         (let ((response (hst-raw-get conn "/")))
           (should (= (hst-raw-status response) 500))
           (should-not (hst-raw-header response "Connection")))
-        (should-not (hst-raw-closed-p conn))
         (should (= (hst-raw-status (hst-raw-get conn "/")) 500))))))
 
 (ert-deftest http-server-responds-after-quit-in-handler ()
@@ -1378,7 +1375,7 @@ They run in order of registration, even if one of them fails."
     (hst-with-raw-connection conn server
       (dolist (path '("/string" "/function"))
         (process-send-string conn (hst-raw-request "HEAD" path))
-        (let ((received (hst-raw-received conn)))
+        (let ((received (hst-raw-received-head conn)))
           (should (= (hst-raw-status received) 200))
           (should (equal (hst-raw-body received) "")))
         (with-current-buffer (process-buffer conn) (erase-buffer)))
@@ -1390,7 +1387,7 @@ They run in order of registration, even if one of them fails."
                            :on-request (lambda (_request) '(:status OK :body "hello")))
     (hst-with-raw-connection conn server
       (process-send-string conn (hst-raw-request "HEAD" "/"))
-      (let ((received (hst-raw-received conn)))
+      (let ((received (hst-raw-received-head conn)))
         (should (equal (hst-raw-header received "Content-Length") '("5")))
         (should (equal (hst-raw-body received) ""))))))
 

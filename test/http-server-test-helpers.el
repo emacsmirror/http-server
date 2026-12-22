@@ -136,6 +136,14 @@ defaults to 0.1.  If WAIT is 0, do not wait."
   (with-current-buffer (process-buffer conn)
     (buffer-string)))
 
+(defun hst-raw-received-head (conn)
+  "Wait until CONN received complete response headers and return all received.
+
+Use this for responses to HEAD requests, whose Content-Length does not
+tell where the response ends."
+  (hst-wait-for (string-search "\r\n\r\n" (hst-raw-received conn 0)))
+  (hst-raw-received conn 0))
+
 (cl-defun hst-raw-closed-p (conn &key (timeout 0.2))
   "Return non-nil if the server closes CONN within TIMEOUT seconds."
   (with-timeout (timeout nil)
