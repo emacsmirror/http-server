@@ -150,7 +150,7 @@ ALLOWED-HOSTS is a list of additional case-insensitive DNS names to accept reque
 
 ON-REQUEST is the HTTP request handler function. See @ref{Request Handlers}@comma{} @ref{Requests} and @ref{Responses}.
 
-ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Use @code{http-server-ws-on-upgrade} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
+ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Use @code{http-server-ws-upgrade-handler} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
 
 LOG-BUFFER controls where log messages go. If not given@comma{} a buffer named @samp{*NAME*} is created automatically. Set LOG-BUFFER to @code{nil} explicitly to disable logging. See @ref{Logging}.
 
@@ -183,19 +183,25 @@ Stop SERVER@. This closes the network socket and all client connections@comma{} 
 @cindex synchronous request handler
 @cindex asynchronous request handler
 
-@code{:on-request} is the request handler function. The server determines if it is synchronous or asynchronous from the function's arity:
-
-If the handler accepts exactly @emph{one argument}@comma{} it is called synchronously and must return the response directly:
+@code{:on-request} is a synchronous or asynchronous request handler. A function is a @emph{synchronous} handler. It is called with the request and must return the response directly:
 
 @lisp
-(lambda (request) ...)   ; called as (funcall handler request)@comma{} return value used
+(http-server-start :on-request (lambda (request) '(:body "Hello")))
 @end lisp
 
-If the handler accepts exactly @emph{two arguments}@comma{} it is called asynchronously. The second argument is a continuation function. The handler must call it exactly once to deliver the response@comma{} which allows it to be deferred to a timer@comma{} process filter@comma{} or other callback:
+To respond @emph{asynchronously}@comma{} wrap the handler in @code{http-server-request-handler} with @code{:async t}. Then it will be called with two arguments@comma{} @code{request} and @code{send-response}. The handler must call @code{send-response} exactly once to deliver the response@comma{} but can do so from a timer@comma{} process filter@comma{} or other callback:
 
 @lisp
-(lambda (request send-response) ...)   ; must call (funcall send-response RESPONSE) exactly once
+(http-server-start
+ :on-request (http-server-request-handler
+              (lambda (request send-response)
+                (run-at-time 1 nil send-response '(:body "Hello")))
+              :async t))
 @end lisp
+
+@defun http-server-request-handler handler &key async
+Mark a request handler with properties and return it for use as @code{:on-request} in @code{http-server-start}. By default@comma{} HANDLER is synchronous@comma{} which is the same as passing the function directly. If ASYNC is @code{t}@comma{} HANDLER is asynchronous and receives @code{send-response} as its second argument@comma{} as described above.
+@end defun
 
 @node Errors in Request Handlers
 @section Errors in Request Handlers
@@ -343,15 +349,17 @@ An asynchronous request handler that delegates to an external process:
 (http-server-start
  :port 8080
  :on-request
- (lambda (request send-response)
-   (make-process
-    :name "worker"
-    :command '("sleep" "1")
-    :sentinel
-    (lambda (_proc event)
-      (when (string-prefix-p "finished" event)
-        (funcall send-response
-                 '(:status OK :body "done")))))))
+ (http-server-request-handler
+  (lambda (request send-response)
+    (make-process
+     :name "worker"
+     :command '("sleep" "1")
+     :sentinel
+     (lambda (_proc event)
+       (when (string-prefix-p "finished" event)
+         (funcall send-response
+                  '(:status OK :body "done"))))))
+  :async t))
 @end lisp
 
 @node Client Disconnection
@@ -377,15 +385,17 @@ A typical pattern for long-running connections such as server-sent events:
 To notice a disconnect without sending@comma{} register an abort function with @code{http-server-on-abort}. http-server calls it as soon as the connection closes if the response is not yet completely sent. This way@comma{} an asynchronous handler can stop work for a client that has gone away even before it responds:
 
 @lisp
-(lambda (request send-response)
-  (let ((worker (make-process
-                 :name "worker"
-                 :command '("sleep" "10")
-                 :sentinel (lambda (_proc event)
-                             (when (string-prefix-p "finished" event)
-                               (funcall send-response '(:status OK :body "done")))))))
-    (http-server-on-abort request
-                          (lambda (_reason) (delete-process worker)))))
+(http-server-request-handler
+ (lambda (request send-response)
+   (let ((worker (make-process
+                  :name "worker"
+                  :command '("sleep" "10")
+                  :sentinel (lambda (_proc event)
+                              (when (string-prefix-p "finished" event)
+                                (funcall send-response '(:status OK :body "done")))))))
+     (http-server-on-abort request
+                           (lambda (_reason) (delete-process worker)))))
+ :async t)
 @end lisp
 
 Since TCP disconnection is asynchronous@comma{} the abort function can run before or after a send function has signaled @code{http-server-client-disconnected} for the same disconnect@comma{} so cleanup code should tolerate both.
@@ -405,7 +415,7 @@ Signaled when an attempt to send data fails because the client has closed or res
 @cindex WebSocket
 @cindex upgrade, WebSocket
 
-http-server supports the WebSocket protocol (RFC 6455) via the @code{:on-upgrade} parameter of @code{http-server-start} combined with @code{http-server-ws-on-upgrade} from @samp{http-server-ws.el}. @code{http-server-ws-on-upgrade} validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing @code{:on-message}@comma{} the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code@comma{} or just returning @code{nil} to produce the @code{:default-status} response).
+http-server supports the WebSocket protocol (RFC 6455) via the @code{:on-upgrade} parameter of @code{http-server-start} combined with @code{http-server-ws-upgrade-handler} from @samp{http-server-ws.el}. @code{http-server-ws-upgrade-handler} validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing @code{:on-message}@comma{} the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code@comma{} or just returning @code{nil} to produce the @code{:default-status} response).
 
 Here is a complete echo server example:
 
@@ -414,7 +424,7 @@ Here is a complete echo server example:
 (setq my-server
       (http-server-start
        :on-upgrade
-       (http-server-ws-on-upgrade
+       (http-server-ws-upgrade-handler
         (lambda (req)
           (pcase (plist-get req :path)
             ("/ws"
@@ -426,10 +436,10 @@ Here is a complete echo server example:
             (_ nil))))))  ; reject other paths with default-status
 @end lisp
 
-@defun http-server-ws-on-upgrade on-websocket &key allowed-origins
+@defun http-server-ws-upgrade-handler on-websocket &key async allowed-origins
 Return an upgrade handler for use as @code{:on-upgrade} in @code{http-server-start}. The returned handler is a function of three arguments @code{(PROC REQUEST SEND-RESPONSE)} as required by @code{:on-upgrade}. It validates the WebSocket request and@comma{} if valid@comma{} calls ON-WEBSOCKET with the request.
 
-ON-WEBSOCKET follows the same sync/async calling convention as @code{:on-request} (see @ref{Request Handlers}): if it accepts one argument it must return its result synchronously; if it accepts two arguments it receives a continuation RESPOND and must @code{(funcall RESPOND RESULT)} exactly once.
+ON-WEBSOCKET is synchronous by default@comma{} so it is called with the request and must return its result. If ASYNC is @code{t}@comma{} it receives a continuation RESPOND as its second argument and must @code{(funcall RESPOND RESULT)} exactly once@comma{} like an asynchronous request handler (see @ref{Request Handlers}).
 
 ALLOWED-ORIGINS is a list of additional origins such as @code{"https://example.com"} whose web pages may connect. Otherwise@comma{} pages from origins other than the server itself get @samp{403 Forbidden}. Set it to @code{t} to accept any origin@comma{} for example to have ON-WEBSOCKET check the @samp{Origin} header itself.
 
@@ -675,7 +685,7 @@ A minimal website that allows one to chat with @samp{M-x doctor} over a WebSocke
 </body></html>"
                         'utf-8))))
        :on-upgrade
-       (http-server-ws-on-upgrade
+       (http-server-ws-upgrade-handler
         (lambda (req)
           (when (equal (plist-get req :path) "/ws")
             (list

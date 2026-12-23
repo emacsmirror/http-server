@@ -71,7 +71,7 @@ REASON) entries, most recent first.  Execute BODY, then stop the server."
   `(let ((,events nil))
      (hst-with-server ,server
          (hst-start
-          :on-upgrade (http-server-ws-on-upgrade
+          :on-upgrade (http-server-ws-upgrade-handler
                        (lambda (_req)
                          (list :on-open (lambda (conn) (push (list 'open conn) ,events))
                                :on-message (lambda (_conn type message)
@@ -346,7 +346,7 @@ This simulates two frames arriving in quick succession."
   "Successful WebSocket upgrade returns 101 with correct headers."
   (hst-with-server server
       (hst-start
-       :on-upgrade (http-server-ws-on-upgrade
+       :on-upgrade (http-server-ws-upgrade-handler
                     (lambda (_req) (list :on-message #'ignore))))
     (hst-with-raw-connection conn server
       (process-send-string conn (hst-ws-make-upgrade-request))
@@ -373,11 +373,23 @@ This simulates two frames arriving in quick succession."
       (let ((response (hst-raw-received conn 1)))
         (should (= (hst-raw-status response) 200))))))
 
+(ert-deftest http-server-ws-upgrade-asynchronously ()
+  "An asynchronous handler can accept the upgrade after it has returned."
+  (hst-with-server server
+      (hst-start
+       :on-upgrade (http-server-ws-upgrade-handler
+                    (lambda (_request respond)
+                      (run-at-time 0 nil respond (list :on-message #'ignore)))
+                    :async t))
+    (hst-with-raw-connection conn server
+      (process-send-string conn (hst-ws-make-upgrade-request))
+      (should (= (hst-raw-status (hst-raw-received conn 1)) 101)))))
+
 (ert-deftest http-server-ws-upgrade-handler-returns-nil ()
   "Handler returning nil results in default response."
   (hst-with-server server
       (hst-start
-       :on-upgrade (http-server-ws-on-upgrade (lambda (_req) nil))
+       :on-upgrade (http-server-ws-upgrade-handler (lambda (_req) nil))
        :default-status 'Not-Found)
     (hst-with-raw-connection conn server
       (process-send-string conn (hst-ws-make-upgrade-request))
@@ -388,7 +400,7 @@ This simulates two frames arriving in quick succession."
   "Wrong Sec-WebSocket-Version results in 426."
   (hst-with-server server
       (hst-start
-       :on-upgrade (http-server-ws-on-upgrade
+       :on-upgrade (http-server-ws-upgrade-handler
                     (lambda (_req) (list :on-message #'ignore))))
     (hst-with-raw-connection conn server
       (process-send-string conn (hst-ws-make-upgrade-request :version "8"))
@@ -404,7 +416,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (called)
     (hst-with-server server
         (http-server-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (setq called t)
                         (list :on-message #'ignore))
@@ -439,7 +451,7 @@ rejected request reaches the handler or gets a status other than 403."
   "Missing Sec-WebSocket-Key results in 400."
   (hst-with-server server
       (hst-start
-       :on-upgrade (http-server-ws-on-upgrade
+       :on-upgrade (http-server-ws-upgrade-handler
                     (lambda (_req) (list :on-message #'ignore))))
     (hst-with-raw-connection conn server
       (process-send-string conn (hst-ws-make-upgrade-request :key nil))
@@ -450,7 +462,7 @@ rejected request reaches the handler or gets a status other than 403."
   "Non-GET request with Upgrade header results in 400 per RFC 6455 §4.2.1."
   (hst-with-server server
       (hst-start
-       :on-upgrade (http-server-ws-on-upgrade
+       :on-upgrade (http-server-ws-upgrade-handler
                     (lambda (_req) (list :on-message #'ignore))))
     (hst-with-raw-connection conn server
       (process-send-string conn (hst-ws-make-upgrade-request :method "POST"))
@@ -462,7 +474,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (open-proc)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-open (lambda (conn) (setq open-proc conn))))))
@@ -478,7 +490,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (closed aborted)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (request)
                         (http-server-on-abort request (lambda (_reason) (setq aborted t)))
                         (list :on-message #'ignore
@@ -496,7 +508,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (received)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message #'http-server-ws-send))))
       (hst-with-websocket ws
@@ -512,7 +524,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (received)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message #'http-server-ws-send))))
       (hst-with-websocket ws
@@ -531,7 +543,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (server-conn pong-received)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-open (lambda (conn) (setq server-conn conn))
@@ -549,7 +561,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (server-conn client-closed)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-open (lambda (conn) (setq server-conn conn))))))
@@ -568,7 +580,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (close-calls)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message #'ignore
                               :on-close (lambda (_conn code _reason)
@@ -586,7 +598,7 @@ rejected request reaches the handler or gets a status other than 403."
   "Receiving an unmasked frame from a client causes a 1002 close."
   (hst-with-server server
       (hst-start
-       :on-upgrade (http-server-ws-on-upgrade
+       :on-upgrade (http-server-ws-upgrade-handler
                     (lambda (_req)
                       (list :on-message #'ignore
                             :on-close #'ignore))))
@@ -613,7 +625,7 @@ rejected request reaches the handler or gets a status other than 403."
                        (if (equal (plist-get req :path) "/http")
                            '(:status OK :body "http ok")
                          '(:status Not-Found)))
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message (lambda (conn _type msg)
                                             (setq ws-message-received msg)
@@ -638,7 +650,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let (received)
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-on-upgrade
+         :on-upgrade (http-server-ws-upgrade-handler
                       (lambda (_req)
                         (list :on-message (lambda (conn _type msg)
                                             (setq received msg))))))
@@ -675,7 +687,7 @@ rejected request reaches the handler or gets a status other than 403."
 (ert-deftest http-server-ws-fails-on-callback-error ()
   "An error in a callback fails only its connection and does not leave the filter."
   (hst-with-server server
-      (hst-start :on-upgrade (http-server-ws-on-upgrade
+      (hst-start :on-upgrade (http-server-ws-upgrade-handler
                               (lambda (_request)
                                 (list :on-message (lambda (&rest _) (error "Boom"))))))
     (hst-with-raw-connection conn server
@@ -693,7 +705,7 @@ rejected request reaches the handler or gets a status other than 403."
   "An error in :on-close after a client disconnect does not leave the sentinel."
   (let (closed)
     (hst-with-server server
-        (hst-start :on-upgrade (http-server-ws-on-upgrade
+        (hst-start :on-upgrade (http-server-ws-upgrade-handler
                                 (lambda (_request)
                                   (list :on-message #'ignore
                                         :on-close (lambda (_conn code _reason)
@@ -836,7 +848,7 @@ rejected request reaches the handler or gets a status other than 403."
   (let* ((close-calls nil)
          (server (hst-start
                   :kill-log-buffer nil
-                  :on-upgrade (http-server-ws-on-upgrade
+                  :on-upgrade (http-server-ws-upgrade-handler
                                (lambda (_req)
                                  (list :on-message #'ignore
                                        :on-close (lambda (_conn code _reason)

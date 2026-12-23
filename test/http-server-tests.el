@@ -573,8 +573,10 @@ xyz\r
   "Answer `http-server-bad-request' from sync and async handlers with 400."
   (dolist (on-request (list (lambda (request)
                               (http-server-decode-path (plist-get request :path)))
-                            (lambda (request _send-response)
-                              (http-server-decode-path (plist-get request :path)))))
+                            (http-server-request-handler
+                             (lambda (request _send-response)
+                               (http-server-decode-path (plist-get request :path)))
+                             :async t)))
     (hst-with-server server (hst-start :on-request on-request)
       (hst-with-raw-connection conn server
         (should (= (hst-raw-status (hst-raw-get conn "/%FF")) 400))))))
@@ -667,12 +669,14 @@ xyz\r
   (hst-with-server server (hst-start
                            :kill-log-buffer nil
                            :on-request
-                           (lambda (_request send-response)
-                             (funcall send-response
-                                      `( :status Not-Acceptable
-                                         :body
-                                         ,(lambda (send-chunk)
-                                            (funcall send-chunk "body async or not?" :last t))))))
+                           (http-server-request-handler
+                            (lambda (_request send-response)
+                              (funcall send-response
+                                       `( :status Not-Acceptable
+                                          :body
+                                          ,(lambda (send-chunk)
+                                             (funcall send-chunk "body async or not?" :last t)))))
+                            :async t))
     (should (hst-respond-with (hst-plz-server 'put server "/")
                               :status 406
                               :body "body async or not?"))))
@@ -681,8 +685,10 @@ xyz\r
   (hst-with-server server (hst-start
                            :kill-log-buffer nil
                            :on-request
-                           (lambda (_request send-response)
-                             (funcall send-response `(:status OK))))
+                           (http-server-request-handler
+                            (lambda (_request send-response)
+                              (funcall send-response `(:status OK)))
+                            :async t))
     (should (hst-respond-with (hst-plz-server 'get server "/")
                               :status 200
                               :headers '((Content-Length . "0"))))))
@@ -814,9 +820,11 @@ xyz\r
 
 (ert-deftest http-server-keeps-connection-alive-for-async-handlers ()
   (hst-with-server server (hst-start
-                           :on-request (lambda (request send-response)
-                                         (run-at-time 0 nil send-response
-                                                      `(:status OK :body ,(plist-get request :path)))))
+                           :on-request (http-server-request-handler
+                                        (lambda (request send-response)
+                                          (run-at-time 0 nil send-response
+                                                       `(:status OK :body ,(plist-get request :path))))
+                                        :async t))
     (hst-with-raw-connection conn server
       (should (equal (hst-raw-body (hst-raw-get conn "/first")) "/first"))
       (should (equal (hst-raw-body (hst-raw-get conn "/second")) "/second")))))
@@ -910,8 +918,10 @@ xyz\r
 (ert-deftest http-server-keeps-connection-alive-after-invalid-async-response ()
   "An invalid response gets a 500 and leaves the connection usable."
   (hst-with-server server (hst-start
-                           :on-request (lambda (_request send-response)
-                                         (funcall send-response '(:status 999))))
+                           :on-request (http-server-request-handler
+                                        (lambda (_request send-response)
+                                          (funcall send-response '(:status 999)))
+                                        :async t))
     (hst-with-raw-connection conn server
       (let ((response (hst-raw-get conn "/")))
         (should (= (hst-raw-status response) 500))
@@ -934,10 +944,12 @@ xyz\r
 (ert-deftest http-server-stop-closes-connections ()
   (let (send-response)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send)
-                                           (if (equal (plist-get request :path) "/pending")
-                                               (setq send-response send)
-                                             (funcall send '(:status OK)))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send)
+                                            (if (equal (plist-get request :path) "/pending")
+                                                (setq send-response send)
+                                              (funcall send '(:status OK))))
+                                          :async t))
       (hst-with-server other-server (hst-start :on-request (lambda (_request) '(:status OK)))
         (hst-with-raw-connection idle server
           (hst-with-raw-connection pending server
@@ -980,15 +992,17 @@ xyz\r
   "A handler error after the response does not drop pipelined requests."
   (let (handler-error)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send-response)
-                                           (let ((path (plist-get request :path)))
-                                             (funcall send-response `(:status OK :body ,path))
-                                             (when (equal path "/a")
-                                               ;; Record the error but let it leave the handler
-                                               (handler-bind
-                                                   ((error (lambda (err) (setq handler-error err))))
-                                                 (funcall send-response
-                                                          '(:status OK :body "twice")))))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send-response)
+                                            (let ((path (plist-get request :path)))
+                                              (funcall send-response `(:status OK :body ,path))
+                                              (when (equal path "/a")
+                                                ;; Record the error but let it leave the handler
+                                                (handler-bind
+                                                    ((error (lambda (err) (setq handler-error err))))
+                                                  (funcall send-response
+                                                           '(:status OK :body "twice"))))))
+                                          :async t))
       (hst-with-raw-connection conn server
         (process-send-string conn (concat (hst-raw-request "GET" "/a")
                                           (hst-raw-request "GET" "/b")))
@@ -1001,13 +1015,15 @@ xyz\r
   "An error in a handler that already responded leaves the next request alone."
   (let (send-b)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send-response)
-                                           (if (equal (plist-get request :path) "/b")
-                                               (setq send-b send-response)
-                                             (funcall send-response '(:status OK :body "/a"))
-                                             ;; Handle /b while the handler of /a is still running
-                                             (hst-wait-for send-b)
-                                             (error "Boom"))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send-response)
+                                            (if (equal (plist-get request :path) "/b")
+                                                (setq send-b send-response)
+                                              (funcall send-response '(:status OK :body "/a"))
+                                              ;; Handle /b while the handler of /a is still running
+                                              (hst-wait-for send-b)
+                                              (error "Boom")))
+                                          :async t))
       (hst-with-raw-connection conn server
         (process-send-string conn (concat (hst-raw-request "GET" "/a")
                                           (hst-raw-request "GET" "/b")))
@@ -1032,10 +1048,12 @@ xyz\r
 (ert-deftest http-server-defers-requests-until-response-is-finalized ()
   (let (send-a)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send-response)
-                                           (if (equal (plist-get request :path) "/a")
-                                               (setq send-a send-response)
-                                             (funcall send-response '(:status OK :body "/b")))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send-response)
+                                            (if (equal (plist-get request :path) "/a")
+                                                (setq send-a send-response)
+                                              (funcall send-response '(:status OK :body "/b"))))
+                                          :async t))
       (hst-with-raw-connection conn server
         (process-send-string conn (hst-raw-request "GET" "/a"))
         (hst-wait-for send-a)
@@ -1048,8 +1066,10 @@ xyz\r
 (ert-deftest http-server-defers-invalid-requests-until-response-is-finalized ()
   (let (send-a)
     (hst-with-server server (hst-start
-                             :on-request (lambda (_request send-response)
-                                           (setq send-a send-response)))
+                             :on-request (http-server-request-handler
+                                          (lambda (_request send-response)
+                                            (setq send-a send-response))
+                                          :async t))
       (hst-with-raw-connection conn server
         (process-send-string conn (hst-raw-request "GET" "/a"))
         (hst-wait-for send-a)
@@ -1086,12 +1106,14 @@ xyz\r
 (ert-deftest http-server-rejects-stale-send-response ()
   (let (send-a send-b)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send-response)
-                                           (if (equal (plist-get request :path) "/a")
-                                               (progn
-                                                 (setq send-a send-response)
-                                                 (funcall send-response '(:status OK :body "/a")))
-                                             (setq send-b send-response))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send-response)
+                                            (if (equal (plist-get request :path) "/a")
+                                                (progn
+                                                  (setq send-a send-response)
+                                                  (funcall send-response '(:status OK :body "/a")))
+                                              (setq send-b send-response)))
+                                          :async t))
       (hst-with-raw-connection conn server
         (should (equal (hst-raw-body (hst-raw-get conn "/a")) "/a"))
         (process-send-string conn (hst-raw-request "GET" "/b"))
@@ -1106,14 +1128,16 @@ xyz\r
 (ert-deftest http-server-rejects-stale-send-chunk ()
   (let (send-chunk-a send-b)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send-response)
-                                           (if (equal (plist-get request :path) "/a")
-                                               (funcall send-response
-                                                        `( :status OK
-                                                           :body ,(lambda (send-chunk)
-                                                                    (setq send-chunk-a send-chunk)
-                                                                    (funcall send-chunk "a" :last t))))
-                                             (setq send-b send-response))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send-response)
+                                            (if (equal (plist-get request :path) "/a")
+                                                (funcall send-response
+                                                         `( :status OK
+                                                            :body ,(lambda (send-chunk)
+                                                                     (setq send-chunk-a send-chunk)
+                                                                     (funcall send-chunk "a" :last t))))
+                                              (setq send-b send-response)))
+                                          :async t))
       (hst-with-raw-connection conn server
         (should (equal (hst-raw-body (hst-raw-get conn "/a")) "1\r\na\r\n0\r\n\r\n"))
         (process-send-string conn (hst-raw-request "GET" "/b"))
@@ -1163,9 +1187,11 @@ xyz\r
   "Responding after a disconnect signals an error but is no handler failure."
   (let (connection send-response)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send)
-                                           (setq connection (plist-get request :connection))
-                                           (setq send-response send)))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send)
+                                            (setq connection (plist-get request :connection))
+                                            (setq send-response send))
+                                          :async t))
       (hst-with-raw-connection conn server
         (process-send-string conn (hst-raw-request "GET" "/"))
         (hst-wait-for send-response))
@@ -1179,11 +1205,13 @@ xyz\r
   "Sending after `http-server-stop' blames the server instead of the client."
   (let (send-response send-chunk)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request send)
-                                           (if (equal (plist-get request :path) "/chunk")
-                                               (funcall send `(:body ,(lambda (send)
-                                                                        (setq send-chunk send))))
-                                             (setq send-response send))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request send)
+                                            (if (equal (plist-get request :path) "/chunk")
+                                                (funcall send `(:body ,(lambda (send)
+                                                                         (setq send-chunk send))))
+                                              (setq send-response send)))
+                                          :async t))
       (hst-with-raw-connection pending server
         (hst-with-raw-connection streaming server
           (process-send-string pending (hst-raw-request "GET" "/"))
@@ -1209,15 +1237,17 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
   (let ((state (list :requests nil :aborts nil)))
     (list :state state
           :server (hst-start
-                   :on-request (lambda (request send-response)
-                                 (plist-put state :requests
-                                            (cons request (plist-get state :requests)))
-                                 (http-server-on-abort
-                                  request
-                                  (lambda (reason)
-                                    (plist-put state :aborts
-                                               (cons reason (plist-get state :aborts)))))
-                                 (when respond (funcall respond request send-response)))))))
+                   :on-request (http-server-request-handler
+                                (lambda (request send-response)
+                                  (plist-put state :requests
+                                             (cons request (plist-get state :requests)))
+                                  (http-server-on-abort
+                                   request
+                                   (lambda (reason)
+                                     (plist-put state :aborts
+                                                (cons reason (plist-get state :aborts)))))
+                                  (when respond (funcall respond request send-response)))
+                                :async t)))))
 
 (defmacro hst-with-pending-request-server (state server respond &rest body)
   "Bind STATE and SERVER from `hst-pending-request-server' with RESPOND for BODY."
@@ -1254,14 +1284,16 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
   "Quitting abort functions neither prevent other calls nor any cleanup."
   (let ((calls 0) connections quit)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request _send-response)
-                                           (dotimes (_ 2)
-                                             (http-server-on-abort
-                                              request
-                                              (lambda (_reason)
-                                                (cl-incf calls)
-                                                (signal 'quit nil))))
-                                           (push (plist-get request :connection) connections)))
+                             :on-request (http-server-request-handler
+                                          (lambda (request _send-response)
+                                            (dotimes (_ 2)
+                                              (http-server-on-abort
+                                               request
+                                               (lambda (_reason)
+                                                 (cl-incf calls)
+                                                 (signal 'quit nil))))
+                                            (push (plist-get request :connection) connections))
+                                          :async t))
       (hst-with-raw-connection first server
         (hst-with-raw-connection second server
           (process-send-string first (hst-raw-request "GET" "/"))
@@ -1285,16 +1317,18 @@ reason onto its :aborts entry.  Then it calls RESPOND, if given, as
 They run in order of registration, even if one of them fails."
   (let (registered calls)
     (hst-with-server server (hst-start
-                             :on-request (lambda (request _send-response)
-                                           (setq registered t)
-                                           (http-server-on-abort
-                                            request
-                                            (lambda (reason) (push (list 'first reason) calls)))
-                                           (http-server-on-abort
-                                            request (lambda (_reason) (error "Boom")))
-                                           (http-server-on-abort
-                                            request
-                                            (lambda (reason) (push (list 'third reason) calls)))))
+                             :on-request (http-server-request-handler
+                                          (lambda (request _send-response)
+                                            (setq registered t)
+                                            (http-server-on-abort
+                                             request
+                                             (lambda (reason) (push (list 'first reason) calls)))
+                                            (http-server-on-abort
+                                             request (lambda (_reason) (error "Boom")))
+                                            (http-server-on-abort
+                                             request
+                                             (lambda (reason) (push (list 'third reason) calls))))
+                                          :async t))
       (hst-with-raw-connection conn server
         (process-send-string conn (hst-raw-request "GET" "/"))
         (hst-wait-for registered)

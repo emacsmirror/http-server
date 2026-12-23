@@ -32,10 +32,10 @@
 ;; fragmented messages.
 ;;
 ;; Public API:
-;;   `http-server-ws-on-upgrade' -- Create an :on-upgrade handler
-;;   `http-server-ws-send'       -- Send a text or binary message
-;;   `http-server-ws-ping'       -- Send a ping frame
-;;   `http-server-ws-close'      -- Initiate a clean close handshake
+;;   `http-server-ws-upgrade-handler' -- Create an :on-upgrade handler
+;;   `http-server-ws-send'            -- Send a text or binary message
+;;   `http-server-ws-ping'            -- Send a ping frame
+;;   `http-server-ws-close'           -- Initiate a clean close handshake
 ;;
 ;; See RFC 6455 for the complete WebSocket specification.
 
@@ -57,7 +57,7 @@
   (let ((hash (sha1 (concat client-key http-server-ws--guid) nil nil t)))
     (base64-encode-string hash t)))
 
-(cl-defun http-server-ws-on-upgrade (on-websocket &key allowed-origins)
+(cl-defun http-server-ws-upgrade-handler (on-websocket &key async allowed-origins)
   "Return an upgrade handler for use as :on-upgrade in `http-server-start'.
 
 The returned handler is a function of three arguments (PROC REQUEST
@@ -71,10 +71,10 @@ to accept any origin, for example to have ON-WEBSOCKET check the Origin
 header itself.
 
 ON-WEBSOCKET is called when a valid WebSocket upgrade request arrives.
-If it accepts one argument, it is called synchronously as (funcall
-ON-WEBSOCKET REQUEST).  If it accepts two arguments, it is called
-as (funcall ON-WEBSOCKET REQUEST RESPOND) and must call (funcall RESPOND
-RESULT) exactly once to return a result asynchronously.
+If ASYNC is nil, it is called as (funcall ON-WEBSOCKET REQUEST) and must
+return a RESULT.  If ASYNC is t, it is called as (funcall ON-WEBSOCKET
+REQUEST RESPOND) and must (funcall RESPOND RESULT) exactly once, now or
+at any later time.
 
 REQUEST is the HTTP request plist with an additional :protocols key with
 a list of subprotocol strings from Sec-WebSocket-Protocol headers.
@@ -112,14 +112,28 @@ frame arrives, for example in response to `http-server-ws-ping'.
 Sec-WebSocket-Protocol response header.  Must be one of the values in
 the :protocols list on REQUEST or nil to decline subprotocol
 negotiation."
-  (lambda (proc request send-response)
-    (http-server-ws--handle-upgrade
-     proc request on-websocket send-response allowed-origins)))
+  (cl-check-type async boolean)
+  (unless (http-server--accepts-args-p on-websocket (if async 2 1))
+    (signal 'http-server-ws-error
+            (list (format (if async
+                              "Asynchronous ON-WEBSOCKET must accept 2 arguments, but its arity is %S"
+                            "Synchronous ON-WEBSOCKET must accept 1 argument, but its arity is %S.  Pass :async t for asynchronous handlers")
+                          (func-arity on-websocket)))))
+  (let ((on-websocket (if async
+                          on-websocket
+                        (lambda (request respond)
+                          (funcall respond (funcall on-websocket request))))))
+    (lambda (proc request send-response)
+      (http-server-ws--handle-upgrade
+       proc request on-websocket send-response allowed-origins))))
+
+(define-obsolete-function-alias 'http-server-ws-on-upgrade
+  #'http-server-ws-upgrade-handler "0.3.0")
 
 (defun http-server-ws--origin-allowed-p (headers allowed-origins)
   "Return non-nil if a page from the Origin in HEADERS may connect.
 
-ALLOWED-ORIGINS is as in `http-server-ws-on-upgrade'."
+ALLOWED-ORIGINS is as in `http-server-ws-upgrade-handler'."
   (let ((origin (alist-get 'Origin headers))
         (host (alist-get 'Host headers)))
     (or (eq allowed-origins t)
@@ -134,12 +148,13 @@ ALLOWED-ORIGINS is as in `http-server-ws-on-upgrade'."
     (proc request on-websocket send-response allowed-origins)
   "Validate the WebSocket handshake in REQUEST on PROC, then upgrade.
 
-ON-WEBSOCKET is the user-supplied callback.  To accept the upgrade it
-must return a plist with at least :on-message.  To reject, it returns a
-normal HTTP response plist.  SEND-RESPONSE is a callback to send an
+ON-WEBSOCKET is the user-supplied callback as an asynchronous
+function (REQUEST RESPOND).  To accept the upgrade it must respond with
+a plist with at least :on-message.  To reject, it responds with a normal
+HTTP response plist.  SEND-RESPONSE is a callback to send an
 asynchronous HTTP response, such as 101 Switching Protocols to accept
 the WebSocket connection.  ALLOWED-ORIGINS is as in
-`http-server-ws-on-upgrade'."
+`http-server-ws-upgrade-handler'."
   (catch 'http-server-ws--upgrade-done
     (let* ((headers (plist-get request :headers))
            (version (alist-get 'Sec-WebSocket-Version headers))
@@ -191,15 +206,7 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
                                                 :headers ,response-headers))
                       (http-server-ws--install proc result))
                   (funcall send-response result)))))
-        (pcase (func-arity on-websocket)
-          (`(1 . 1)
-           (funcall respond (funcall on-websocket augmented-request)))
-          (`(2 . 2)
-           (funcall on-websocket augmented-request respond))
-          (arity
-           (signal 'http-server-ws-error
-                   `("ON-WEBSOCKET must accept exactly 1 or exactly 2 arguments, "
-                     "but accepts " ,arity))))))))
+        (funcall on-websocket augmented-request respond)))))
 
 ;; The :state of a WebSocket connection is one of
 ;;

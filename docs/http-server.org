@@ -73,7 +73,7 @@ Stop it with:
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 
-  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Use ~http-server-ws-on-upgrade~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
+  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Use ~http-server-ws-upgrade-handler~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
 
   LOG-BUFFER controls where log messages go. If not given, a buffer named =*NAME*= is created automatically. Set LOG-BUFFER to ~nil~ explicitly to disable logging. See [[*Logging]].
 
@@ -98,19 +98,25 @@ Stop it with:
 #+cindex: synchronous request handler
 #+cindex: asynchronous request handler
 
-~:on-request~ is the request handler function. The server determines if it is synchronous or asynchronous from the function's arity:
-
-If the handler accepts exactly /one argument/, it is called synchronously and must return the response directly:
+~:on-request~ is a synchronous or asynchronous request handler. A function is a /synchronous/ handler. It is called with the request and must return the response directly:
 
 #+begin_src emacs-lisp
-  (lambda (request) ...)   ; called as (funcall handler request), return value used
+  (http-server-start :on-request (lambda (request) '(:body "Hello")))
 #+end_src
 
-If the handler accepts exactly /two arguments/, it is called asynchronously. The second argument is a continuation function. The handler must call it exactly once to deliver the response, which allows it to be deferred to a timer, process filter, or other callback:
+To respond /asynchronously/, wrap the handler in ~http-server-request-handler~ with ~:async t~. Then it will be called with two arguments, ~request~ and ~send-response~. The handler must call ~send-response~ exactly once to deliver the response, but can do so from a timer, process filter, or other callback:
 
 #+begin_src emacs-lisp
-  (lambda (request send-response) ...)   ; must call (funcall send-response RESPONSE) exactly once
+  (http-server-start
+   :on-request (http-server-request-handler
+                (lambda (request send-response)
+                  (run-at-time 1 nil send-response '(:body "Hello")))
+                :async t))
 #+end_src
+
+- Function: http-server-request-handler handler &key async ::
+
+  Mark a request handler with properties and return it for use as ~:on-request~ in ~http-server-start~. By default, HANDLER is synchronous, which is the same as passing the function directly. If ASYNC is ~t~, HANDLER is asynchronous and receives ~send-response~ as its second argument, as described above.
 
 ** Errors in Request Handlers
 #+cindex: http-server-bad-request
@@ -252,15 +258,17 @@ An asynchronous request handler that delegates to an external process:
   (http-server-start
    :port 8080
    :on-request
-   (lambda (request send-response)
-     (make-process
-      :name "worker"
-      :command '("sleep" "1")
-      :sentinel
-      (lambda (_proc event)
-        (when (string-prefix-p "finished" event)
-          (funcall send-response
-                   '(:status OK :body "done")))))))
+   (http-server-request-handler
+    (lambda (request send-response)
+      (make-process
+       :name "worker"
+       :command '("sleep" "1")
+       :sentinel
+       (lambda (_proc event)
+         (when (string-prefix-p "finished" event)
+           (funcall send-response
+                    '(:status OK :body "done"))))))
+    :async t))
 #+end_src
 
 * Client Disconnection
@@ -284,15 +292,17 @@ A typical pattern for long-running connections such as server-sent events:
 To notice a disconnect without sending, register an abort function with ~http-server-on-abort~. http-server calls it as soon as the connection closes if the response is not yet completely sent. This way, an asynchronous handler can stop work for a client that has gone away even before it responds:
 
 #+begin_src emacs-lisp
-  (lambda (request send-response)
-    (let ((worker (make-process
-                   :name "worker"
-                   :command '("sleep" "10")
-                   :sentinel (lambda (_proc event)
-                               (when (string-prefix-p "finished" event)
-                                 (funcall send-response '(:status OK :body "done")))))))
-      (http-server-on-abort request
-                            (lambda (_reason) (delete-process worker)))))
+  (http-server-request-handler
+   (lambda (request send-response)
+     (let ((worker (make-process
+                    :name "worker"
+                    :command '("sleep" "10")
+                    :sentinel (lambda (_proc event)
+                                (when (string-prefix-p "finished" event)
+                                  (funcall send-response '(:status OK :body "done")))))))
+       (http-server-on-abort request
+                             (lambda (_reason) (delete-process worker)))))
+   :async t)
 #+end_src
 
 Since TCP disconnection is asynchronous, the abort function can run before or after a send function has signaled ~http-server-client-disconnected~ for the same disconnect, so cleanup code should tolerate both.
@@ -309,7 +319,7 @@ Since TCP disconnection is asynchronous, the abort function can run before or af
 #+cindex: WebSocket
 #+cindex: upgrade, WebSocket
 
-http-server supports the WebSocket protocol (RFC 6455) via the ~:on-upgrade~ parameter of ~http-server-start~ combined with ~http-server-ws-on-upgrade~ from =http-server-ws.el=. ~http-server-ws-on-upgrade~ validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing ~:on-message~, the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code, or just returning ~nil~ to produce the ~:default-status~ response).
+http-server supports the WebSocket protocol (RFC 6455) via the ~:on-upgrade~ parameter of ~http-server-start~ combined with ~http-server-ws-upgrade-handler~ from =http-server-ws.el=. ~http-server-ws-upgrade-handler~ validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing ~:on-message~, the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code, or just returning ~nil~ to produce the ~:default-status~ response).
 
 Here is a complete echo server example:
 
@@ -318,7 +328,7 @@ Here is a complete echo server example:
   (setq my-server
         (http-server-start
          :on-upgrade
-         (http-server-ws-on-upgrade
+         (http-server-ws-upgrade-handler
           (lambda (req)
             (pcase (plist-get req :path)
               ("/ws"
@@ -330,11 +340,11 @@ Here is a complete echo server example:
               (_ nil))))))  ; reject other paths with default-status
 #+end_src
 
-- Function: http-server-ws-on-upgrade on-websocket &key allowed-origins ::
+- Function: http-server-ws-upgrade-handler on-websocket &key async allowed-origins ::
 
   Return an upgrade handler for use as ~:on-upgrade~ in ~http-server-start~. The returned handler is a function of three arguments ~(PROC REQUEST SEND-RESPONSE)~ as required by ~:on-upgrade~. It validates the WebSocket request and, if valid, calls ON-WEBSOCKET with the request.
 
-  ON-WEBSOCKET follows the same sync/async calling convention as ~:on-request~ (see [[*Request Handlers]]): if it accepts one argument it must return its result synchronously; if it accepts two arguments it receives a continuation RESPOND and must ~(funcall RESPOND RESULT)~ exactly once.
+  ON-WEBSOCKET is synchronous by default, so it is called with the request and must return its result. If ASYNC is ~t~, it receives a continuation RESPOND as its second argument and must ~(funcall RESPOND RESULT)~ exactly once, like an asynchronous request handler (see [[*Request Handlers]]).
 
   ALLOWED-ORIGINS is a list of additional origins such as ~"https://example.com"~ whose web pages may connect. Otherwise, pages from origins other than the server itself get =403 Forbidden=. Set it to ~t~ to accept any origin, for example to have ON-WEBSOCKET check the =Origin= header itself.
 
@@ -553,7 +563,7 @@ A minimal website that allows one to chat with =M-x doctor= over a WebSocket.
   </body></html>"
                           'utf-8))))
          :on-upgrade
-         (http-server-ws-on-upgrade
+         (http-server-ws-upgrade-handler
           (lambda (req)
             (when (equal (plist-get req :path) "/ws")
               (list

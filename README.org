@@ -194,7 +194,7 @@ A minimal website that allows one to chat with =M-x doctor= over a WebSocket.
   </body></html>"
                           'utf-8))))
          :on-upgrade
-         (http-server-ws-on-upgrade
+         (http-server-ws-upgrade-handler
           (lambda (req)
             (when (equal (plist-get req :path) "/ws")
               (list

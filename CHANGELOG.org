@@ -10,8 +10,10 @@ The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]
 SEND-CHUNK now keeps the response open unless called with ~:last t~, which replaces ~:keep-open~. Calls without a keyword no longer finalize the response, so add ~:last t~ to the final call of existing body functions. An empty chunk no longer finalizes the response but sends nothing, so that finalizing a response is always explicit. Call ~(funcall send-chunk "" :last t)~ to finalize without sending more data.
 *** Raw request paths and queries
 ~:path~ and ~:query~ in the request plist are now raw, percent-encoded strings instead of decoded, because decoding made encoded delimiters such as =%2F= and =%26= indistinguishable from real ones. ~:query~ is ~nil~ instead of ~""~ if the request target has no query. Use ~http-server-decode-path~ and ~http-server-decode-query~ to decode them.
+*** Asynchronous request and WebSocket handlers must be declared with ~:async t~
+Whether ~:on-request~ and the handler of ~http-server-ws-upgrade-handler~ are asynchronous is now explicit instead of inferred from their number of arguments. Straight functions are always synchronous. Replace asynchronous request handlers with ~:on-request (http-server-request-handler #'my-handler :async t)~ and asynchronous WebSocket handlers with ~(http-server-ws-upgrade-handler #'my-handler :async t)~.
 *** Verify Origin header of WebSockets
-~http-server-ws-on-upgrade~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
+~http-server-ws-upgrade-handler~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
 *** Default response status is =200 OK=
 If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~.
 *** Response header name normalization
@@ -20,6 +22,10 @@ Like in requests, response headers must either be canonical symbols from ~http-s
 Responses with a =Content-Length= or =Transfer-Encoding= header from the request handler now send =500 Internal Server Error=, because they would duplicate or contradict the headers that the server derives from the body.
 *** ~:unknown-headers~ is now ~:unknown-header-function~
 The ~:unknown-headers~ parameter of ~http-server-start~ was renamed to ~:unknown-header-function~ to bring it in line with common Emacs Lisp coding conventions.
+*** ~http-server-ws-on-upgrade~ is now ~http-server-ws-upgrade-handler~
+The new name matches ~http-server-request-handler~. The old name still works, but is obsolete.
+*** Unsupported handlers are rejected at start
+~http-server-start~, ~http-server-request-handler~ and ~http-server-ws-upgrade-handler~ signal an error if a handler is undefined or cannot be called with the expected arguments, instead of the server answering every request with =500 Internal Server Error=.
 *** OPTIONS accepted and unknown methods error changed to 501
 OPTIONS requests are now accepted and handled like the other methods. Unrecognized methods now get =501 Not Implemented= instead of the previous =400 Bad Request= (RFC 9110 §9.1).
 *** ~:kill-log-buffer~ defaults to ~nil~ for given log buffers

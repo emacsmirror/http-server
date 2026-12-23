@@ -259,6 +259,41 @@ HANDLER is the symbol of the currently running function that a
   (close nil :documentation "Non-nil if the connection closes after the response.")
   (on-abort nil :documentation "Functions to call in reverse order if the response is aborted."))
 
+(cl-defstruct (http-server--request-handler
+               (:constructor http-server--make-request-handler (function)))
+  "A request handler with properties, see `http-server-request-handler'."
+  (function nil :documentation "The handler as an asynchronous function (REQUEST SEND-RESPONSE)."))
+
+(cl-defun http-server-request-handler (handler &key async)
+  "Mark an :on-request HANDLER in `http-server-start' with properties.
+
+If ASYNC is nil, HANDLER is synchronous.  It is called as (funcall
+HANDLER REQUEST) and must return a RESPONSE, just like a function passed
+as :on-request directly.
+
+If ASYNC is t, HANDLER is asynchronous.  It is called as (funcall
+HANDLER REQUEST SEND-RESPONSE) and must (funcall SEND-RESPONSE RESPONSE)
+exactly once, now or at any later time.
+
+See `http-server-start' for REQUEST and RESPONSE."
+  (cl-check-type async boolean)
+  (unless (http-server--accepts-args-p handler (if async 2 1))
+    (signal 'http-server-error
+            (list (format (if async
+                              "Asynchronous request handler must accept 2 arguments, but its arity is %S"
+                            "Synchronous request handler must accept 1 argument, but its arity is %S.  Pass :async t to `http-server-request-handler' for asynchronous handlers")
+                          (func-arity handler)))))
+  (http-server--make-request-handler
+   (if async
+       handler
+     (lambda (request send-response)
+       (funcall send-response (funcall handler request))))))
+
+(defun http-server--accepts-args-p (function n)
+  "Return non-nil if FUNCTION can be called with N arguments."
+  (pcase-let ((`(,min . ,max) (func-arity function)))
+    (and (<= min n) (or (eq max 'many) (<= n max)))))
+
 (cl-defun http-server-start
     (&key (name "http-server")
           (host "127.0.0.1")
@@ -295,12 +330,12 @@ addresses, localhost and its subdomains such as app.localhost are always
 allowed.  Requests to other DNS names get 421 Misdirected Request to
 prevent DNS rebinding attacks.  Set to t to accept any Host value.
 
-ON-REQUEST is a synchronous or asynchronous request handler.  If
-ON-REQUEST takes a single argument, it is called as (funcall ON-REQUEST
-REQUEST) and must return a RESPONSE synchronously.  If ON-REQUEST takes
-two arguments, it is called as (funcall ON-REQUEST REQUEST
-SEND-RESPONSE) and must (funcall SEND-RESPONSE RESPONSE) exactly once to
-send RESPONSE asynchronously.
+ON-REQUEST is a synchronous or asynchronous request handler.  If it is a
+function, it is called as (funcall ON-REQUEST REQUEST) and must return a
+RESPONSE synchronously.  To respond asynchronously, wrap the handler
+with (http-server-request-handler HANDLER :async t).  Then HANDLER is
+called as (funcall HANDLER REQUEST SEND-RESPONSE) and must (funcall
+SEND-RESPONSE RESPONSE) exactly once.
 
 In both cases, REQUEST is a plist (:method METHOD :path PATH :query
 QUERY :headers HEADERS :body BODY :connection CONNECTION :id ID).
@@ -369,7 +404,7 @@ a response to CONNECTION.  If the response has status
 101 (Switching-Protocols), the connection stays open after sending the
 response and ON-UPGRADE is expected to assume control of the connection.
 CONNECTION is the network connection to the client, see info
-node `(elisp)Network'.  Use `http-server-ws-on-upgrade' from
+node `(elisp)Network'.  Use `http-server-ws-upgrade-handler' from
 http-server-ws.el to create a WebSocket upgrade handler.
 
 If no LOG-BUFFER is given, a buffer named *NAME* is created
@@ -442,6 +477,15 @@ for lookups with `assoc'."
          (_ (unless (gethash default-status known-statuses)
               (signal 'http-server-error
                       (list (format "Unknown default status %S" default-status)))))
+         (on-request (and on-request
+                          (http-server--request-handler-function
+                           (if (http-server--request-handler-p on-request)
+                               on-request
+                             (http-server-request-handler on-request)))))
+         (_ (unless (or (null on-upgrade) (http-server--accepts-args-p on-upgrade 3))
+              (signal 'http-server-error
+                      (list (format "ON-UPGRADE must accept 3 arguments, but its arity is %S"
+                                    (func-arity on-upgrade))))))
          (server (make-network-process
                   :name name
                   :buffer nil
@@ -835,10 +879,9 @@ until the current one has been processed."
                                     proc request (http-server--connection-close-p
                                                   (plist-get request :headers))))
                   (cond*
-                   ((bind* (on-upgrade (process-get proc :on-upgrade))
-                           (on-request (process-get proc :on-request))))
                    ;; Any request could be an Upgrade request, so check that first
-                   ((and on-upgrade (alist-get 'Upgrade (plist-get request :headers)))
+                   ((bind-and* (_ (alist-get 'Upgrade (plist-get request :headers)))
+                               (on-upgrade (process-get proc :on-upgrade)))
                     (funcall on-upgrade proc request
                              (lambda (response)
                                (http-server--send-response
@@ -848,20 +891,10 @@ until the current one has been processed."
                                            ('Switching-Protocols t)
                                            ((and (pred stringp)
                                                  (pred (string-prefix-p "101 "))) t))))))
-                   (on-request
-                    (pcase (func-arity on-request)
-                      (`(1 . 1)
-                       (http-server--send-response
-                        proc request-id (funcall on-request request)))
-                      (`(2 . 2)
-                       (funcall on-request
-                                request
-                                (lambda (response)
-                                  (http-server--send-response proc request-id response))))
-                      (arity
-                       (signal 'http-server-error
-                               `("ON-REQUEST must accept exactly 1 or exactly 2 arguments, "
-                                 "but accepts " ,arity)))))
+                   ((bind-and* (on-request (process-get proc :on-request)))
+                    (funcall on-request request
+                             (lambda (response)
+                               (http-server--send-response proc request-id response))))
                    (t
                     (http-server--send-response proc request-id '(:status Not-Found)))))))))
         ;; Stop errors from escaping a server running in the
