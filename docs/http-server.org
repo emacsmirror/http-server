@@ -182,7 +182,7 @@ For each incoming HTTP request, http-server calls your request handler with the 
 
 http-server supports both fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked) request bodies.
 
-~:connection~ is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @@texinfo:@ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual}@@ for details on network processes.
+~:connection~ is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @@texinfo:@ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual}@@ for details on network processes. You can store your own data on it with ~process-put~, for example to associate state with a WebSocket connection. Only the keys ~http-server~ and ~http-server-ws~ are reserved for internal state.
 
 ~:id~ distinguishes multiple requests on the same persistent ~:connection~.
 

@@ -48,6 +48,8 @@ If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronousl
 *** http-server now registers itself ~info-lookup~
 So you can now look up http-server symbols with ~info-lookup-symbol~ (=C-h S=) and [[https://github.com/Wilfred/helpful][helpful]] will show =View in Manual= links on its help pages.
 ** Fixed
+*** User data on processes no longer conflicts with internal state
+http-server now keeps its state on server and connection processes under the single key ~http-server~ (and ~http-server-ws~ for WebSockets). Previously, storing your own data with ~process-put~ under keys such as ~:state~ or ~:server~ broke the connection.
 *** Handler errors no longer interrupt Emacs
 Errors in request handlers and WebSocket callbacks are now only logged to the log buffer after the server has handled them. Previously, they also escaped the process filter, which showed "error in process filter" and paused Emacs or exited it in batch mode. Set ~debug-on-error~ to debug them or log level ~debug~ to log their backtraces.
 *** Multibyte bodies are sent as UTF-8

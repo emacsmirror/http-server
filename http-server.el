@@ -190,6 +190,21 @@ for the official registry.")
 (defvar http-server-log-level 'info
   "Fallback log level if not set explicitly on a server.")
 
+(defsubst http-server--get (proc key)
+  "Return the value of KEY in the internal state of PROC.
+
+PROC is a server or connection process.  Its internal state is a plist
+under the single key `http-server' in the process plist.  This function
+is a generalized variable."
+  (declare (gv-setter
+            (lambda (value)
+              (macroexp-let2 nil value value
+                `(progn
+                   (process-put ,proc 'http-server
+                                (plist-put (process-get ,proc 'http-server) ,key ,value))
+                   ,value)))))
+  (plist-get (process-get proc 'http-server) key))
+
 (defmacro http-server--log (proc &rest clauses)
   "Log to the log-buffer of PROC.
 
@@ -207,12 +222,12 @@ logged."
         (host (gensym "host"))
         (port (gensym "port"))
         (message (gensym "message")))
-    `(when-let* ((,log-buffer (process-get ,proc :log-buffer))
+    `(when-let* ((,log-buffer (http-server--get ,proc :log-buffer))
                  ((buffer-live-p ,log-buffer)))
        (with-current-buffer ,log-buffer
          (let* ((inhibit-read-only t)
                 (,point-at-max (equal (point) (point-max)))
-                (,proc-level (or (process-get ,proc :log-level) http-server-log-level))
+                (,proc-level (or (http-server--get ,proc :log-level) http-server-log-level))
                 (,proc-level-pos (seq-position http-server--log-levels ,proc-level))
                 (,host (process-contact ,proc :host))
                 (,port (process-contact ,proc :service)))
@@ -514,25 +529,26 @@ for lookups with `assoc'."
                   :filter #'http-server--request-filter
                   :log #'http-server--accept-connection
                   :sentinel #'http-server--server-sentinel
-                  :plist `( :known-methods ,known-methods
-                            :known-headers ,known-headers
-                            :known-header-symbols ,known-header-symbols
-                            :unknown-header-function ,unknown-header-function
-                            :known-statuses ,known-statuses
-                            :on-request ,on-request
-                            :on-upgrade ,on-upgrade
-                            :log-level ,log-level
-                            :default-status ,default-status
-                            :kill-log-buffer ,kill-log-buffer
-                            :kill-connection-buffers ,kill-connection-buffers)))
+                  :plist `(http-server
+                           ( :known-methods ,known-methods
+                             :known-headers ,known-headers
+                             :known-header-symbols ,known-header-symbols
+                             :unknown-header-function ,unknown-header-function
+                             :known-statuses ,known-statuses
+                             :on-request ,on-request
+                             :on-upgrade ,on-upgrade
+                             :log-level ,log-level
+                             :default-status ,default-status
+                             :kill-log-buffer ,kill-log-buffer
+                             :kill-connection-buffers ,kill-connection-buffers))))
          (server-name (or server-name
                           (http-server--default-server-name
                            host (process-contact server :local)))))
-    (process-put server :server-name server-name)
-    (process-put server :allowed-hosts
-                 (if (eq allowed-hosts t)
-                     t
-                   (mapcar #'downcase (cons server-name allowed-hosts))))
+    (setf (http-server--get server :server-name) server-name
+          (http-server--get server :allowed-hosts)
+          (if (eq allowed-hosts t)
+              t
+            (mapcar #'downcase (cons server-name allowed-hosts))))
     (when (and (not log-buffer) (not log-buffer-given))
       ;; Generate a log-buffer if it was not explicitly set to nil
       (setq log-buffer (generate-new-buffer (format "*%s*" name)))
@@ -543,7 +559,7 @@ for lookups with `assoc'."
       ;; Set as process buffer, so that killing the buffer stops the server
       (set-process-buffer server log-buffer)
       ;; Store in :log-buffer property for logging
-      (process-put server :log-buffer log-buffer)
+      (setf (http-server--get server :log-buffer) log-buffer)
       (http-server--log server (info "Server started")))
     server))
 
@@ -575,8 +591,8 @@ See Section 3.2.2 of RFC 3986."
       (http-server--close-connections server)
     ;; The server sentinel closes any remaining connections
     (delete-process server)
-    (when-let* (((process-get server :kill-log-buffer))
-                (log-buffer (process-get server :log-buffer))
+    (when-let* (((http-server--get server :kill-log-buffer))
+                (log-buffer (http-server--get server :log-buffer))
                 ((buffer-live-p log-buffer)))
       (kill-buffer log-buffer))))
 
@@ -596,7 +612,7 @@ See Section 3.2.2 of RFC 3986."
 If an on-abort function quits, quit after closing all connections."
   (let (quit)
     (dolist (proc (process-list))
-      (when (eq (process-get proc :server) server)
+      (when (eq (http-server--get proc :server) server)
         (condition-case err
             (http-server--close-connection proc)
           (quit (setq quit err)))))
@@ -621,13 +637,13 @@ Signal `http-server-error' if the response to REQUEST has already been
 finalized and sent successfully."
   (let* ((proc (plist-get request :connection))
          (request-id (plist-get request :id))
-         (current-id (process-get proc :request-id)))
+         (current-id (http-server--get proc :request-id)))
     (cond
      ((not (eql request-id current-id))
       (signal 'http-server-error
               (list (format "Cannot set on-abort for request %d while handling request %d."
                             request-id current-id))))
-     ((not (memq (process-get proc :state) '(awaiting-response headers-sent)))
+     ((not (memq (http-server--get proc :state) '(awaiting-response headers-sent)))
       (signal 'http-server-error
               (list (format "Cannot set on-abort for request %d after its response."
                             request-id))))
@@ -635,10 +651,10 @@ finalized and sent successfully."
       ;; The abort has already happened, so schedule function
       ;; immediately
       (run-at-time 0 nil function
-                   (if (process-get proc :closed-by-server) 'server 'client)))
+                   (if (http-server--get proc :closed-by-server) 'server 'client)))
      (t
       ;; Register for future aborts
-      (push function (http-server--exchange-on-abort (process-get proc :exchange)))))))
+      (push function (http-server--exchange-on-abort (http-server--get proc :exchange)))))))
 
 ;;; Connection management
 
@@ -650,22 +666,12 @@ MESSAGE contains additional information."
     (info (format "New connection: %s - %s"
                   (process-contact proc)
                   (string-trim-right message))))
-  (dolist (keyword '(:known-methods
-                     :known-headers
-                     :known-header-symbols
-                     :unknown-header-function
-                     :known-statuses
-                     :allowed-hosts
-                     :on-request
-                     :on-upgrade
-                     :log-buffer
-                     :log-level
-                     :default-status
-                     :kill-connection-buffers))
-    (process-put proc keyword (process-get server keyword)))
-  (process-put proc :server server)
-  (process-put proc :state 'idle)
-  (process-put proc :request-id 0)
+  ;; Emacs has initialized the plist of PROC with a shallow copy of
+  ;; SERVER's, so copy the state to not share it between connections
+  (process-put proc 'http-server (copy-sequence (process-get server 'http-server)))
+  (setf (http-server--get proc :server) server
+        (http-server--get proc :state) 'idle
+        (http-server--get proc :request-id) 0)
   (set-process-sentinel proc #'http-server--request-sentinel)
   (let ((buffer (generate-new-buffer
                  (format " *%s-connection* <%s:%s>"
@@ -681,7 +687,7 @@ MESSAGE contains additional information."
 
 Call the :on-abort functions of a request that is still in progress.  If
 one of them quits, quit after calling the others and cleaning up."
-  (let* ((exchange (process-get proc :exchange))
+  (let* ((exchange (http-server--get proc :exchange))
          (on-abort (and exchange (reverse (http-server--exchange-on-abort exchange))))
          (quit nil))
     ;; `delete-process' runs the sentinel, which calls this function
@@ -692,10 +698,10 @@ one of them quits, quit after calling the others and cleaning up."
       ;; Tells `http-server--process-send-string' and the on-abort
       ;; functions that the server closed the connection, not the
       ;; client
-      (process-put proc :closed-by-server t)
+      (setf (http-server--get proc :closed-by-server) t)
       (delete-process proc)
       (http-server--log proc (trace "Connection closed")))
-    (let ((reason (if (process-get proc :closed-by-server) 'server 'client)))
+    (let ((reason (if (http-server--get proc :closed-by-server) 'server 'client)))
       (dolist (function on-abort)
         (condition-case err
             (funcall function reason)
@@ -704,7 +710,7 @@ one of them quits, quit after calling the others and cleaning up."
              (error (format "Error in on-abort function: %s"
                             (error-message-string err)))))
           (quit (setq quit err)))))
-    (when-let* (((process-get proc :kill-connection-buffers))
+    (when-let* (((http-server--get proc :kill-connection-buffers))
                 (buffer (process-buffer proc))
                 ((buffer-live-p buffer)))
       (kill-buffer buffer))
@@ -735,13 +741,13 @@ and returns to idle when the response is complete.
 longer controlled by http-server.
 
 Return the ID of the new request."
-  (process-put proc :state 'awaiting-response)
-  (let ((request-id (1+ (process-get proc :request-id))))
-    (process-put proc :request-id request-id)
-    (process-put proc :exchange
-                 (http-server--make-exchange
-                  :request (and request (plist-put request :id request-id))
-                  :close close))
+  (setf (http-server--get proc :state) 'awaiting-response)
+  (let ((request-id (1+ (http-server--get proc :request-id))))
+    (setf (http-server--get proc :request-id) request-id
+          (http-server--get proc :exchange)
+          (http-server--make-exchange
+           :request (and request (plist-put request :id request-id))
+           :close close))
     request-id))
 
 (defun http-server--request-pending-p (proc)
@@ -750,9 +756,9 @@ Return the ID of the new request."
 
 (defun http-server--finalize-response (proc)
   "Close PROC after a complete response or handle the next request."
-  (let ((close (http-server--exchange-close (process-get proc :exchange))))
-    (process-put proc :state 'idle)
-    (process-put proc :exchange nil)
+  (let ((close (http-server--exchange-close (http-server--get proc :exchange))))
+    (setf (http-server--get proc :state) 'idle
+          (http-server--get proc :exchange) nil)
     (if close
         (http-server--close-connection proc)
       (http-server--log proc (trace "Keeping connection alive"))
@@ -767,7 +773,7 @@ Return the ID of the new request."
 If the client is awaiting a response, send an error response with
 STATUS.  Otherwise, close the connection to avoid leaving it in an
 invalid state."
-  (if (eq (process-get proc :state) 'awaiting-response)
+  (if (eq (http-server--get proc :state) 'awaiting-response)
       (condition-case nil
           (http-server--write-response proc `(:status ,status))
         (error (http-server--close-connection proc)))
@@ -775,10 +781,10 @@ invalid state."
 
 (defun http-server--response-complete-p (proc request-id)
   "Return non-nil if the response to request REQUEST-ID on PROC is complete."
-  (let ((current-id (process-get proc :request-id)))
+  (let ((current-id (http-server--get proc :request-id)))
     (or (< request-id current-id)
         (and (= request-id current-id)
-             (eq (process-get proc :state) 'idle)))))
+             (eq (http-server--get proc :state) 'idle)))))
 
 (defun http-server--handle-error (proc request-id err)
   "Handle error ERR while processing request REQUEST-ID on PROC.
@@ -789,8 +795,8 @@ Log ERR and abort the response unless it is already complete.  In that
 case, the connection is in a valid state and might be handling the next
 request.  If the client has disconnected, only close PROC."
   ;; Prevent handling errors twice in case of nested error handlers
-  (unless (eq err (process-get proc :handled-error))
-    (process-put proc :handled-error err)
+  (unless (eq err (http-server--get proc :handled-error))
+    (setf (http-server--get proc :handled-error) err)
     (if (and (eq (car err) 'http-server-client-disconnected)
              ;; If PROC is alive, its handler failed to send to another
              ;; connection, so PROC still needs a response
@@ -833,8 +839,8 @@ Requests are handled one at a time in order of arrival, so do nothing
 unless PROC is idle.  Otherwise, the next request stays in the buffer
 until the current one has been processed."
   (when (and (process-live-p proc)
-             (eq (process-get proc :state) 'idle))
-    (process-put proc :handled-error nil)
+             (eq (http-server--get proc :state) 'idle))
+    (setf (http-server--get proc :handled-error) nil)
     (let (request-id)
       (condition-case nil
           (handler-bind
@@ -899,7 +905,7 @@ until the current one has been processed."
                   (cond*
                    ;; Any request could be an Upgrade request, so check that first
                    ((bind-and* (_ (alist-get 'Upgrade (plist-get request :headers)))
-                               (on-upgrade (process-get proc :on-upgrade)))
+                               (on-upgrade (http-server--get proc :on-upgrade)))
                     (funcall on-upgrade proc request
                              (lambda (response)
                                (http-server--send-response
@@ -909,7 +915,7 @@ until the current one has been processed."
                                            ('Switching-Protocols t)
                                            ((and (pred stringp)
                                                  (pred (string-prefix-p "101 "))) t))))))
-                   ((bind-and* (on-request (process-get proc :on-request)))
+                   ((bind-and* (on-request (http-server--get proc :on-request)))
                     (funcall on-request request
                              (lambda (response)
                                (http-server--send-response proc request-id response))))
@@ -1174,7 +1180,7 @@ Verify methods and headers against SERVER.
 Add the connection PROC to the request as an escape hatch."
   (cond*
    ((bind* (method (gethash (plist-get request :method)
-                            (process-get proc :known-methods)))))
+                            (http-server--get proc :known-methods)))))
    ;; RFC 9110 §9.1: 501 for unrecognized methods
    ((not method) '(Not-Implemented . "Unknown method"))
    ((bind* (target (http-server--split-origin-form-target (plist-get request :target)))))
@@ -1194,8 +1200,8 @@ Add the connection PROC to the request as an escape hatch."
 
 Unknown headers might be interned, kept or dropped, depending on the
 :unknown-header-function of PROC."
-  (let ((known-headers (process-get proc :known-headers))
-        (unknown-header-function (process-get proc :unknown-header-function)))
+  (let ((known-headers (http-server--get proc :known-headers))
+        (unknown-header-function (http-server--get proc :unknown-header-function)))
     (cl-loop for (name . value) in headers
              for key = (or (gethash (downcase name) known-headers)
                            (funcall unknown-header-function name))
@@ -1236,7 +1242,7 @@ requires exactly one Host header."
     (cond*
      ((not (length= hosts 1))
       '(Bad-Request . "Not exactly one Host header"))
-     ((bind* (allowed (process-get proc :allowed-hosts))))
+     ((bind* (allowed (http-server--get proc :allowed-hosts))))
      ((eq allowed t) nil)
      ;; Bindings for the remaining clauses
      ((bind* (value (car hosts))
@@ -1286,7 +1292,7 @@ server has closed it."
      (cond
       ((not (eq (process-type proc) 'network))
        (signal (car err) (cdr err)))
-      ((process-get proc :closed-by-server)
+      ((http-server--get proc :closed-by-server)
        (http-server--signal-server-closed))
       ;; Emacs closes the process itself on EPIPE
       ((eq (process-status proc) 'closed)
@@ -1317,13 +1323,13 @@ Protocols.
 
 Signal an error if PROC is not awaiting a response to REQUEST-ID.  Any
 other error aborts the response, see `http-server--handle-error'."
-  (let ((current-id (process-get proc :request-id)))
+  (let ((current-id (http-server--get proc :request-id)))
     (cond
      ((not (eql request-id current-id))
       (signal 'http-server-error
               (list (format "Cannot send-response to request %d while handling request %d."
                             request-id current-id))))
-     ((not (eq (process-get proc :state) 'awaiting-response))
+     ((not (eq (http-server--get proc :state) 'awaiting-response))
       (signal 'http-server-error
               (list (format "Cannot send-response to request %d twice." request-id))))))
   ;; Asynchronous responses are potentially outside of the error
@@ -1351,8 +1357,8 @@ invalid names, values with control characters that could split the
 response, and response framing headers, to make sure they do not mess
 with the ones the server computes."
   (cl-loop
-   with known-symbols = (process-get proc :known-header-symbols)
-   with known-headers = (process-get proc :known-headers)
+   with known-symbols = (http-server--get proc :known-header-symbols)
+   with known-headers = (http-server--get proc :known-headers)
    for (name . value) in headers
    for key = (cond
               ((gethash name known-symbols) name)
@@ -1381,14 +1387,14 @@ with the ones the server computes."
   "Write RESPONSE to PROC without checking the state or handling errors.
 
 See `http-server--send-response' for RESPONSE and UPGRADE."
-  (let* ((status (or (plist-get response :status) (process-get proc :default-status)))
+  (let* ((status (or (plist-get response :status) (http-server--get proc :default-status)))
          (headers (plist-get response :headers))
          (body (plist-get response :body))
-         (exchange (process-get proc :exchange))
+         (exchange (http-server--get proc :exchange))
          ;; Resolve status to a status line string
          (status-line (if (stringp status)
                           status
-                        (gethash status (process-get proc :known-statuses)))))
+                        (gethash status (http-server--get proc :known-statuses)))))
     (unless status-line
       (signal 'http-server-error
               (list (format "Unknown status %s. Pass a full status line such as \"418 I'm a teapot\" for non-standard status codes."
@@ -1460,10 +1466,9 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
         (if upgrade
             ;; The connection belongs to the upgrade handler now, so
             ;; the request cannot be aborted anymore
-            (progn
-              (process-put proc :state 'upgraded)
-              (process-put proc :exchange nil))
-          (process-put proc :state 'headers-sent))
+            (setf (http-server--get proc :state) 'upgraded
+                  (http-server--get proc :exchange) nil)
+          (setf (http-server--get proc :state) 'headers-sent))
         (http-server--log proc
           (info (format "< %s" status-line))
           (debug
@@ -1491,7 +1496,7 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
         (unless upgrade (http-server--finalize-response proc)))
        ((functionp body)
         (funcall body (apply-partially #'http-server--send-chunk
-                                       proc (process-get proc :request-id))))
+                                       proc (http-server--get proc :request-id))))
        (t
         (unless upgrade (http-server--finalize-response proc)))))))
 
@@ -1508,13 +1513,13 @@ Errors are only signaled to the caller.  Unlike in
 because the headers have already been sent, and a failed send has
 already closed the connection."
   (cl-check-type chunk string)
-  (let ((current-id (process-get proc :request-id)))
+  (let ((current-id (http-server--get proc :request-id)))
     (when-let* ((message
                  (cond
                   ((not (eql request-id current-id))
                    (format "Cannot send-chunk to request %d while handling request %d."
                            request-id current-id))
-                  ((not (eq (process-get proc :state) 'headers-sent))
+                  ((not (eq (http-server--get proc :state) 'headers-sent))
                    (format "Cannot send-chunk to the finalized response to request %d."
                            request-id)))))
       (setq message (concat message " Pass :last t only with the final chunk."))
@@ -1602,7 +1607,7 @@ Signal `http-server-bad-request' if a name or value is not valid UTF-8."
 
 (cl-defun http-server-url (server &optional (path "/") &key (protocol "http"))
   "Return the URL of PATH on SERVER with PROTOCOL."
-  (let ((host (http-server--uri-host (process-get server :server-name)))
+  (let ((host (http-server--uri-host (http-server--get server :server-name)))
         (port (http-server-port server))
         (path (if (string-prefix-p "/" path) path (concat "/" path))))
     (url-encode-url (format "%s://%s:%d%s" protocol host port path))))
@@ -1613,7 +1618,7 @@ Signal `http-server-bad-request' if a name or value is not valid UTF-8."
 
 (defun http-server-log-buffer (server)
   "Return the log buffer of SERVER."
-  (process-get server :log-buffer))
+  (http-server--get server :log-buffer))
 
 ;;; Symbol lookup
 

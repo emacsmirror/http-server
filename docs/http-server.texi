@@ -272,7 +272,7 @@ Decode the raw request QUERY into an alist of @code{(NAME . VALUE)}. Decode QUER
 
 http-server supports both fixed-length (Content-Length) and chunked (Transfer-Encoding: chunked) request bodies.
 
-@code{:connection} is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual} for details on network processes.
+@code{:connection} is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual} for details on network processes. You can store your own data on it with @code{process-put}@comma{} for example to associate state with a WebSocket connection. Only the keys @code{http-server} and @code{http-server-ws} are reserved for internal state.
 
 @code{:id} distinguishes multiple requests on the same persistent @code{:connection}.
 
