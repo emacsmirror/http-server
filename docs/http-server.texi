@@ -221,6 +221,16 @@ The error message is logged at @code{debug} level@comma{} but not sent to the cl
 
 Signals from asynchronous callbacks@comma{} such as timers or process filters@comma{} must be handled by the asynchronous request handler.
 
+@table @asis
+@item Error: http-server-error
+@vindex http-server-error
+The parent of all errors defined by http-server. Signaled directly for invalid arguments@comma{} invalid responses and attempts to send data after the server has closed the connection or the response has been finalized. Parent type: @code{error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+
+@item Error: http-server-bad-request
+@vindex http-server-bad-request
+Signaled when a request is malformed. If a request handler signals it synchronously@comma{} the server responds with @samp{400 Bad Request}. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+@end table
+
 @node Requests
 @chapter Requests
 
@@ -265,6 +275,14 @@ http-server supports both fixed-length (Content-Length) and chunked (Transfer-En
 @code{:connection} is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual} for details on network processes.
 
 @code{:id} distinguishes multiple requests on the same persistent @code{:connection}.
+
+@defvar http-server-methods
+The list of HTTP methods that every server accepts@comma{} as uppercase symbols. This is a constant. To accept other methods@comma{} pass @code{:extra-methods} to @code{http-server-start}.
+@end defvar
+
+@defvar http-server-headers
+The list of header field names that every server knows@comma{} as symbols in canonical capitalization. This is a constant. To add other headers@comma{} pass @code{:extra-headers} to @code{http-server-start}.
+@end defvar
 
 @node Responses
 @chapter Responses
@@ -365,6 +383,10 @@ An asynchronous request handler that delegates to an external process:
   :async t))
 @end lisp
 
+@defvar http-server-status-codes-and-phrases
+An alist of @code{(CODE . PHRASE)} with the known HTTP status codes as integers and their reason phrases as strings@comma{} such as @code{(404 . "Not Found")}. This is a constant. For other status codes@comma{} pass a full status line as @code{:status}.
+@end defvar
+
 @node Client Disconnection
 @chapter Client Disconnection
 
@@ -409,6 +431,7 @@ Call FUNCTION as @code{(funcall FUNCTION REASON)} if the connection closes befor
 
 @table @asis
 @item Error: http-server-client-disconnected
+@vindex http-server-client-disconnected
 Signaled when an attempt to send data fails because the client has closed or reset the connection. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE ORIGINAL-ERROR)} where MESSAGE is a human-readable description and ORIGINAL-ERROR@comma{} if present@comma{} is the underlying error caught from @code{process-send-string}.
 @end table
 
@@ -491,7 +514,7 @@ Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'bin
 @end defun
 
 @defun http-server-ws-ping conn &optional payload
-Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if @code{:on-pong} is set@comma{} it will be called when the Pong arrives. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@. See below for the errors if the connection has closed otherwise.
+Send a Ping frame on CONN@. PAYLOAD is an optional unibyte string of at most 125 bytes. If @code{:on-pong} is set@comma{} it will be called when the client's Pong arrives. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@. See below for the errors if the connection has closed otherwise.
 @end defun
 
 @defun http-server-ws-close conn &optional code reason
@@ -499,6 +522,12 @@ Initiate the WebSocket closing handshake on CONN@. CODE is an integer status cod
 @end defun
 
 @code{http-server-ws-send} and @code{http-server-ws-ping} signal @code{http-server-client-disconnected} if the client has disconnected@comma{} for example due to a timeout@comma{} or the connection was closed because of an error. See @ref{Client Disconnection}. If the server has closed the connection@comma{} for example because of @code{http-server-stop}@comma{} they signal @code{http-server-error} instead.
+
+@table @asis
+@item Error: http-server-ws-error
+@vindex http-server-ws-error
+Signaled for incorrect use of the WebSocket functions: sending a message or ping after @code{http-server-ws-close}@comma{} a ping payload or close reason that is too long@comma{} or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+@end table
 
 @node Examples
 @chapter Examples

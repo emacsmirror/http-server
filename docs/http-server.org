@@ -133,6 +133,16 @@ The error message is logged at ~debug~ level, but not sent to the client.
 
 Signals from asynchronous callbacks, such as timers or process filters, must be handled by the asynchronous request handler.
 
+- Error: http-server-error ::
+
+  #+vindex: http-server-error
+  The parent of all errors defined by http-server. Signaled directly for invalid arguments, invalid responses and attempts to send data after the server has closed the connection or the response has been finalized. Parent type: ~error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
+
+- Error: http-server-bad-request ::
+
+  #+vindex: http-server-bad-request
+  Signaled when a request is malformed. If a request handler signals it synchronously, the server responds with =400 Bad Request=. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
+
 * Requests
 #+cindex: request plist
 
@@ -175,6 +185,14 @@ http-server supports both fixed-length (Content-Length) and chunked (Transfer-En
 ~:connection~ is the Emacs network process for the client connection. This is an escape hatch for advanced use cases. See @@texinfo:@ref{Processes,,, elisp, GNU Emacs Lisp Reference Manual}@@ for details on network processes.
 
 ~:id~ distinguishes multiple requests on the same persistent ~:connection~.
+
+- Variable: http-server-methods ::
+
+  The list of HTTP methods that every server accepts, as uppercase symbols. This is a constant. To accept other methods, pass ~:extra-methods~ to ~http-server-start~.
+
+- Variable: http-server-headers ::
+
+  The list of header field names that every server knows, as symbols in canonical capitalization. This is a constant. To add other headers, pass ~:extra-headers~ to ~http-server-start~.
 
 * Responses
 #+cindex: response plist
@@ -273,6 +291,10 @@ An asynchronous request handler that delegates to an external process:
     :async t))
 #+end_src
 
+- Variable: http-server-status-codes-and-phrases ::
+
+  An alist of ~(CODE . PHRASE)~ with the known HTTP status codes as integers and their reason phrases as strings, such as ~(404 . "Not Found")~. This is a constant. For other status codes, pass a full status line as ~:status~.
+
 * Client Disconnection
 #+cindex: client disconnection
 #+cindex: http-server-client-disconnected
@@ -315,6 +337,7 @@ Since TCP disconnection is asynchronous, the abort function can run before or af
 
 - Error: http-server-client-disconnected ::
 
+  #+vindex: http-server-client-disconnected
   Signaled when an attempt to send data fails because the client has closed or reset the connection. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE ORIGINAL-ERROR)~ where MESSAGE is a human-readable description and ORIGINAL-ERROR, if present, is the underlying error caught from ~process-send-string~.
 
 * WebSockets
@@ -381,13 +404,18 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-ping conn &optional payload ::
 
-  Send a Ping frame on CONN. PAYLOAD is an optional unibyte string of at most 125 bytes. The library automatically responds to the resulting Pong from the client; if ~:on-pong~ is set, it will be called when the Pong arrives. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN. See below for the errors if the connection has closed otherwise.
+  Send a Ping frame on CONN. PAYLOAD is an optional unibyte string of at most 125 bytes. If ~:on-pong~ is set, it will be called when the client's Pong arrives. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN. See below for the errors if the connection has closed otherwise.
 
 - Function: http-server-ws-close conn &optional code reason ::
 
   Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
 
 ~http-server-ws-send~ and ~http-server-ws-ping~ signal ~http-server-client-disconnected~ if the client has disconnected, for example due to a timeout, or the connection was closed because of an error. See [[*Client Disconnection]]. If the server has closed the connection, for example because of ~http-server-stop~, they signal ~http-server-error~ instead.
+
+- Error: http-server-ws-error ::
+
+  #+vindex: http-server-ws-error
+  Signaled for incorrect use of the WebSocket functions: sending a message or ping after ~http-server-ws-close~, a ping payload or close reason that is too long, or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
 
 * Examples
 
