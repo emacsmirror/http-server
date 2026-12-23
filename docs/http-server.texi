@@ -71,6 +71,7 @@ Examples
 * The worst possible shell::
 * Chat with M-x doctor via WebSocket::
 * Emacs key logger with server-sent events::
+* Ping a host asynchronously::
 * My IP address::
 
 @end detailmenu
@@ -507,6 +508,7 @@ The following examples showcase various functionalities of http-server and http-
 * The worst possible shell::
 * Chat with M-x doctor via WebSocket::
 * Emacs key logger with server-sent events::
+* Ping a host asynchronously::
 * My IP address::
 @end menu
 
@@ -776,6 +778,45 @@ Stop it with:
 @lisp
 (remove-hook 'post-command-hook my-sse-hook)
 (setq my-sse-connections nil)
+(http-server-stop my-server)
+@end lisp
+
+@node Ping a host asynchronously
+@section Ping a host asynchronously
+
+Visit @samp{/gnu.org} to ping @samp{gnu.org}. The status code depends on whether @samp{ping} succeeds@comma{} so the handler responds asynchronously once the process has exited. If the client disconnects before that@comma{} @samp{ping} is stopped early.
+
+@lisp
+(setq my-server
+      (http-server-start
+       :name "ping"
+       :on-request
+       (http-server-request-handler
+        (lambda (request send-response)
+          (let* ((host (car (http-server-decode-path (plist-get request :path))))
+                 (ping (make-process
+                        :name "ping"
+                        :buffer (generate-new-buffer " *ping*")
+                        :command (list "ping" "-c" "5" "--" host)
+                        :sentinel
+                        (lambda (proc _event)
+                          (when (eq (process-status proc) 'exit)
+                            (funcall send-response
+                                     (list :status (if (zerop (process-exit-status proc))
+                                                       'OK
+                                                     'Bad-Gateway)
+                                           :headers '((Content-Type . "text/plain; charset=utf-8"))
+                                           :body (with-current-buffer (process-buffer proc)
+                                                   (buffer-string)))))
+                          (kill-buffer (process-buffer proc))))))
+            (http-server-on-abort request (lambda (_reason) (delete-process ping)))))
+        :async t)))
+(browse-url (http-server-url my-server "/gnu.org"))
+@end lisp
+
+Stop it with:
+
+@lisp
 (http-server-stop my-server)
 @end lisp
 
