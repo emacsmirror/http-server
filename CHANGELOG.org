@@ -2,7 +2,7 @@
 All notable changes to this project will be documented in this file.
 
 The format is based on [[https://keepachangelog.com/en/1.0.0/][Keep a Changelog]].
-* Unreleased
+* 0.3.0 - 2026-12-23
 ** Changed
 *** Bind to loopback by default and verify Host header
 ~http-server-start~ binds to =127.0.0.1= instead of =0.0.0.0=, so servers are no longer reachable from the network by default. Pass ~:host "0.0.0.0" :allowed-hosts t~ to restore the old behavior. Requests must now have exactly one =Host= header (=400 Bad Request= otherwise) naming an allowed host (=421 Misdirected Request= otherwise) to prevent DNS rebinding. ~:server-name~, IP addresses, and =localhost= and its subdomains are always allowed. Pass other DNS names to ~:allowed-hosts~ or set it to ~t~ to allow any host.
