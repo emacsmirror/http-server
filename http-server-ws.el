@@ -84,8 +84,7 @@ a list of subprotocol strings from Sec-WebSocket-Protocol headers.
 RESULT must be a plist with an :on-message key to accept the upgrade.
 If RESULT does not contain :on-message, it is interpreted as a normal
 HTTP response plist and the upgrade is rejected.  If it has no :status,
-for example because RESULT is nil, the status is 404 Not Found instead
-of the :default-status of the server.
+for example because RESULT is nil, the status is 404 Not Found.
 
 Accepted RESULT keys:
 

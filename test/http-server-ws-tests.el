@@ -469,15 +469,14 @@ This simulates two frames arriving in quick succession."
       (should (= (hst-raw-status (hst-raw-received conn 1)) 101)))))
 
 (ert-deftest http-server-ws-rejection-status ()
-  "Rejections without a status get 404 instead of :default-status."
+  "Rejections without a status get 404 instead of 200."
   (pcase-dolist (`(,result . ,status)
                  '((nil . 404)
                    ((:body "no") . 404)
                    ((:status Gone) . 410)))
     (hst-with-server server
         (hst-start
-         :on-upgrade (http-server-ws-upgrade-handler (lambda (_req) result))
-         :default-status 'OK)
+         :on-upgrade (http-server-ws-upgrade-handler (lambda (_req) result)))
       (hst-with-raw-connection conn server
         (process-send-string conn (hst-ws-make-upgrade-request))
         (should (= (hst-raw-status (hst-raw-received conn 1)) status))))))

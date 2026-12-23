@@ -523,11 +523,13 @@ xyz\r
   (hst-with-server server (hst-start)
     (should (hst-respond-with (hst-plz-server 'get server "/") :status 404))))
 
-(ert-deftest http-server-sends-default-status ()
-  (hst-with-server server (hst-start :on-request (lambda (request) nil)
-                                     :default-status 'Method-Not-Allowed)
-    (should (hst-respond-with (hst-plz-server 'get server "/")
-                              :status 405))))
+(ert-deftest http-server-status-defaults-to-ok ()
+  (hst-with-server server (hst-start :on-request (lambda (_r) '(:body "yes")))
+    (should (hst-respond-with (hst-plz-server 'get server "/") :status 200))))
+
+(ert-deftest http-server-nil-response-is-not-found ()
+  (hst-with-server server (hst-start :on-request #'ignore)
+    (should (hst-respond-with (hst-plz-server 'get server "/") :status 404))))
 
 (ert-deftest http-server-sends-numerical-status ()
   (hst-with-server server (hst-start :on-request

@@ -14,8 +14,8 @@ SEND-CHUNK now keeps the response open unless called with ~:last t~, which repla
 Whether ~:on-request~ and the handler of ~http-server-ws-upgrade-handler~ are asynchronous is now explicit instead of inferred from their number of arguments. Straight functions are always synchronous. Replace asynchronous request handlers with ~:on-request (http-server-request-handler #'my-handler :async t)~ and asynchronous WebSocket handlers with ~(http-server-ws-upgrade-handler #'my-handler :async t)~.
 *** Verify Origin header of WebSockets
 ~http-server-ws-upgrade-handler~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
-*** Default response status is =200 OK=
-If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~. WebSocket handlers that reject a connection without a ~:status~, for example by returning ~nil~, still respond with =404 Not Found=, regardless of ~:default-status~.
+*** Default response status is =200 OK= and ~:default-status~ is removed
+A response without a ~:status~ is now sent with =200 OK= instead of =404 Not Found=. A ~nil~ response from a request handler and WebSocket rejections without a ~:status~ still get =404 Not Found=. The ~:default-status~ parameter of ~http-server-start~ was removed. To use another default, wrap your request handler in a function that adds the ~:status~.
 *** Response header name normalization
 Like in requests, response headers must either be canonical symbols from ~http-server-headers~ or ~:extra-headers~ such as ~Content-Type~ or strings such as ~"X-Request-Id"~. String names of known headers in any capitalization, such as ~"date"~, are converted to their symbol like in requests, so they replace the automatic =Date= header or close the connection with ~"connection"~ as expected. Other symbols, such as ~date~ or undeclared custom headers, are an error and send =500 Internal Server Error=.
 *** Framing headers in responses are rejected

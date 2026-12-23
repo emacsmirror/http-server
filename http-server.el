@@ -339,7 +339,6 @@ See `http-server-start' for REQUEST and RESPONSE."
           log-level
           (kill-log-buffer (not log-buffer-given))
           (kill-connection-buffers t)
-          (default-status 'OK)
           extra-methods
           extra-headers
           (unknown-header-function #'ignore))
@@ -390,23 +389,24 @@ HEADERS :body BODY) where all entries are optional.  STATUS is the
 response status either as an integer code like 404, a symbol such as
 \\='OK or \\='Not-Found or a full status line string like \"200 OK\" for
 non-standard status codes.  1xx statuses are not allowed, except 101 in
-responses from ON-UPGRADE.  If STATUS is not given, respond with
-DEFAULT-STATUS.  HEADERS is again an alist of (NAME . VALUE) header
-fields.  Like in requests, NAME is a symbol in `http-server-headers' or
-EXTRA-HEADERS such as \\='Content-Type, or a string for other headers.
-VALUE is always a string.  Repeat an entry to send a field multiple
-times, e.g. Set-Cookie.  The server sends Content-Length or
-Transfer-Encoding fields according to BODY, so HEADERS must not contain
-them.  BODY is either a string or a function that will be called
-as (funcall BODY SEND-CHUNK).  A unibyte string is sent as-is and a
-multibyte string encoded as UTF-8.  SEND-CHUNK lets BODY send the
-message body asynchronously in multiple chunks.  Call as (funcall
-SEND-CHUNK CHUNK :last LAST) where CHUNK is a string that is sent like a
-string BODY, so encoded as UTF-8 if it is multibyte.  By default, the
-response stays open for more chunks.  If LAST is t, it is the last chunk
-and the response is finalized.  The response to a HEAD request has the
-headers of the equivalent GET response but never a message body, so BODY
-is not sent and a BODY function is not called.
+responses from ON-UPGRADE.  If STATUS is not given, respond with 200 OK.
+If RESPONSE is nil, respond with 404 Not Found.  HEADERS is again an
+alist of (NAME . VALUE) header fields.  Like in requests, NAME is a
+symbol in `http-server-headers' or EXTRA-HEADERS such as
+\\='Content-Type, or a string for other headers.  VALUE is always a
+string.  Repeat an entry to send a field multiple times, e.g.
+Set-Cookie.  The server sends Content-Length or Transfer-Encoding fields
+according to BODY, so HEADERS must not contain them.  BODY is either a
+string or a function that will be called as (funcall BODY SEND-CHUNK).
+A unibyte string is sent as-is and a multibyte string encoded as UTF-8.
+SEND-CHUNK lets BODY send the message body asynchronously in multiple
+chunks.  Call as (funcall SEND-CHUNK CHUNK :last LAST) where CHUNK is a
+string that is sent like a string BODY, so encoded as UTF-8 if it is
+multibyte.  By default, the response stays open for more chunks.  If
+LAST is t, it is the last chunk and the response is finalized.  The
+response to a HEAD request has the headers of the equivalent GET
+response but never a message body, so BODY is not sent and a BODY
+function is not called.
 
 If ON-REQUEST or ON-UPGRADE signals an error synchronously, the server
 responds with 400 Bad Request for `http-server-bad-request' and 500
@@ -511,9 +511,6 @@ for lookups with `assoc'."
                      (status-line (format "%s %s" code phrase)))
                 (puthash sym status-line h)
                 (puthash code status-line h)))))
-         (_ (unless (gethash default-status known-statuses)
-              (signal 'http-server-error
-                      (list (format "Unknown default status %S" default-status)))))
          (on-request (and on-request
                           (http-server--request-handler-function
                            (if (http-server--request-handler-p on-request)
@@ -542,7 +539,6 @@ for lookups with `assoc'."
                              :on-request ,on-request
                              :on-upgrade ,on-upgrade
                              :log-level ,log-level
-                             :default-status ,default-status
                              :kill-log-buffer ,kill-log-buffer
                              :kill-connection-buffers ,kill-connection-buffers))))
          (server-name (or server-name
@@ -1402,7 +1398,7 @@ with the ones the server computes."
   "Write RESPONSE to PROC without checking the state or handling errors.
 
 See `http-server--send-response' for RESPONSE and UPGRADE."
-  (let* ((status (or (plist-get response :status) (http-server--get proc :default-status)))
+  (let* ((status (if response (or (plist-get response :status) 'OK) 'Not-Found))
          (headers (plist-get response :headers))
          (body (plist-get response :body))
          (exchange (http-server--get proc :exchange))

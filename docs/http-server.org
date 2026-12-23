@@ -59,7 +59,7 @@ Stop it with:
   (http-server-stop my-server)
 #+end_src
 
-- Function: http-server-start &key name host port allowed-hosts server-name on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers default-status extra-methods extra-headers unknown-header-function ::
+- Function: http-server-start &key name host port allowed-hosts server-name on-request on-upgrade log-buffer log-level kill-log-buffer kill-connection-buffers extra-methods extra-headers unknown-header-function ::
 
   Start and return an HTTP server.
 
@@ -82,8 +82,6 @@ Stop it with:
   If KILL-LOG-BUFFER is non-nil, ~http-server-stop~ kills the log buffer. It defaults to ~t~ for the automatically created log buffer and to ~nil~ when LOG-BUFFER is given. Killing the log buffer stops the server either way, because it is the buffer of the server process.
 
   If KILL-CONNECTION-BUFFERS is ~t~ (the default), connection buffers are killed when connections close.
-
-  DEFAULT-STATUS is the status code used when the request handler returns a response without ~:status~. It defaults to ~OK~.
 
   By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Requests with other methods get =501 Not Implemented=.
 
@@ -207,7 +205,9 @@ Your request handler must respond with a plist with the following optional keys:
     :body BODY)
 #+end_src
 
-~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. Interim 1xx statuses are not allowed, except =101 Switching Protocols= in responses from ~:on-upgrade~. If ~:status~ is omitted, the server responds with the ~:default-status~ configured in ~http-server-start~ (which defaults to ~OK~). See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
+If the response plist is ~nil~, the server responds with =404 Not Found=.
+
+~:status~ is the HTTP status code, specified as a symbol, an integer, or a string. As a symbol, use the reason phrase with spaces replaced by hyphens, such as ~OK~, ~Not-Found~, ~Internal-Server-Error~. As an integer, use the numeric code, such as ~200~, ~404~, ~500~. As a string, pass a full status line like ~"418 I'm a Teapot"~ for non-standard status codes. Interim 1xx statuses are not allowed, except =101 Switching Protocols= in responses from ~:on-upgrade~. If ~:status~ is omitted, the server responds with =200 OK=. See ~http-server-status-codes-and-phrases~ for all supported symbol and integer codes.
 
 ~:headers~ is an alist of ~(NAME . VALUE)~ pairs where VALUE is a string and NAME is a symbol from ~http-server-headers~ or ~:extra-headers~, or a string for other headers not known in advance, for example:
 
@@ -375,7 +375,7 @@ Here is a complete echo server example:
 
   The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see [[*Requests]]), plus an additional ~:protocols~ property. Its value is a list of subprotocol strings from the client's =Sec-WebSocket-Protocol= headers, or ~nil~ if none were requested.
 
-When ON-WEBSOCKET wants to accept the WebSocket connection, it must return (synchronously or asynchronously) a plist containing at least the key ~:on-message~. Then http-server completes the upgrade (sends =101 Switching Protocols=) and installs the ~:on-message~ callback and any others. To reject the WebSocket connection, just return a basic HTTP response plist, see [[*Responses]]. If it has no ~:status~, it is sent with =404 Not Found= instead of the ~:default-status~ of the server.
+When ON-WEBSOCKET wants to accept the WebSocket connection, it must return (synchronously or asynchronously) a plist containing at least the key ~:on-message~. Then http-server completes the upgrade (sends =101 Switching Protocols=) and installs the ~:on-message~ callback and any others. To reject the WebSocket connection, just return a basic HTTP response plist, see [[*Responses]]. If it has no ~:status~, it is sent with =404 Not Found=.
 
 The supported properties and callbacks for WebSockets are
 
