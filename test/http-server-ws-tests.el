@@ -701,6 +701,54 @@ rejected request reaches the handler or gets a status other than 403."
       (with-current-buffer (http-server-log-buffer server)
         (should (string-search "error(\"Boom\")" (buffer-string)))))))
 
+(ert-deftest http-server-ws-fails-on-callback-quit ()
+  "A quit in a callback fails the connection instead of delaying later frames."
+  (let (messages closed)
+    ;; Quits propagate out of the process filter, which would exit batch Emacs
+    (cl-letf (((symbol-function 'http-server-ws--filter)
+               (let ((filter (symbol-function 'http-server-ws--filter)))
+                 (lambda (proc chunk)
+                   (condition-case nil
+                       (funcall filter proc chunk)
+                     (quit nil))))))
+      (hst-with-server server
+          (hst-start :on-upgrade (http-server-ws-upgrade-handler
+                                  (lambda (_request)
+                                    (list :on-message (lambda (_conn _type message)
+                                                        (push message messages)
+                                                        (signal 'quit nil))
+                                          :on-close (lambda (_conn code _reason)
+                                                      (push code closed))))))
+        (hst-with-raw-connection conn server
+          (hst-ws-raw-upgrade conn)
+          (process-send-string conn (concat (hst-ws-client-frame #x1 "a")
+                                            (hst-ws-client-frame #x1 "b")))
+          (hst-ws-await-closed conn)
+          (should (equal messages '("a")))
+          (should (equal closed '(1011))))))))
+
+(ert-deftest http-server-ws-fails-on-error-in-early-message ()
+  "An error for a message sent with the handshake fails an async connection."
+  (let (messages closed)
+    (hst-with-server server
+        (hst-start :on-upgrade (http-server-ws-upgrade-handler
+                                (lambda (_request respond)
+                                  (run-at-time
+                                   0 nil respond
+                                   (list :on-message (lambda (_conn _type message)
+                                                       (push message messages)
+                                                       (error "Boom"))
+                                         :on-close (lambda (_conn code _reason)
+                                                     (push code closed)))))
+                                :async t))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (concat (hst-ws-make-upgrade-request)
+                                          (hst-ws-client-frame #x1 "a")
+                                          (hst-ws-client-frame #x1 "b")))
+        (hst-ws-await-closed conn)
+        (should (equal messages '("a")))
+        (should (equal closed '(1011)))))))
+
 (ert-deftest http-server-ws-on-close-error-after-disconnect ()
   "An error in :on-close after a client disconnect does not leave the sentinel."
   (let (closed)

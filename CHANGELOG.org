@@ -52,6 +52,8 @@ Errors in request handlers and WebSocket callbacks are now only logged to the lo
 A multibyte string as ~:body~ or SEND-CHUNK argument is now encoded as UTF-8 instead of signaling an error. Unibyte strings are still sent as-is.
 *** Respond after a quit in a request handler
 If a request handler or a response body function quits, e.g. because of =C-g=, the client now gets =500 Internal Server Error= instead of waiting forever for a response.
+*** Fail WebSocket connections after a quit or an early error in a callback
+If a WebSocket callback quits, e.g. because of =C-g=, the connection now fails with close code 1011 like for errors, instead of delaying messages that have already arrived. The same now applies to errors in ~:on-open~ and for messages that arrive together with the handshake, which previously closed the connection with 1006 or, with asynchronous handlers, left it open.
 *** Handler errors after a complete response keep the connection open
 An error in a request handler after its response is complete, such as calling SEND-RESPONSE twice, is now only logged. Previously, it closed the connection or sent =500 Internal Server Error= to the next pipelined request.
 *** Responses after the connection closed

@@ -208,6 +208,24 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
                   (funcall send-response result)))))
         (funcall on-websocket augmented-request respond)))))
 
+(defmacro http-server-ws--with-error-handling (proc &rest body)
+  "Execute BODY and fail WebSocket connection PROC if it signals or quits.
+
+Quits still propagate after closing the connection."
+  (declare (indent 1) (debug t))
+  (let ((conn (make-symbol "proc")))
+    `(let ((,conn ,proc))
+       (condition-case nil
+           ;; A callback that quits, e.g. from C-g, has lost its
+           ;; message, so the connection cannot just continue with the
+           ;; next frame
+           (handler-bind
+               (((error quit) (lambda (err) (http-server-ws--handle-error ,conn err))))
+             ,@body)
+         ;; Stop errors from escaping a server running in the
+         ;; background unless `debug-on-error'
+         ((debug error) nil)))))
+
 ;; The :state of a WebSocket connection is one of
 ;;
 ;; - open: Messages flow in both directions.
@@ -243,11 +261,11 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
   (set-process-filter proc #'http-server-ws--filter)
   (set-process-sentinel proc #'http-server-ws--sentinel)
 
-  (when-let* ((on-open (plist-get properties :on-open)))
-    (funcall on-open proc))
+  (http-server-ws--with-error-handling proc
+    (when-let* ((on-open (plist-get properties :on-open)))
+      (funcall on-open proc))
 
-  ;; If the connection has already received messages, process them immediately
-  (when (> (buffer-size (process-buffer proc)) 0)
+    ;; Process messages that have already arrived with the handshake
     (http-server-ws--process-frames proc)))
 
 ;;; §5: Data Framing
@@ -396,25 +414,19 @@ Server frames are NOT masked per RFC 6455 §5.1."
 
 (defun http-server-ws--filter (proc chunk)
   "Process filter for WebSocket connections on PROC, receiving CHUNK."
-  (condition-case nil
-      (handler-bind
-          ((error (lambda (err) (http-server-ws--handle-error proc err))))
+  (http-server-ws--with-error-handling proc
+    (http-server--log proc
+      (debug (format "WS chunk received: %d bytes" (length chunk))))
 
-        (http-server--log proc
-          (debug (format "WS chunk received: %d bytes" (length chunk))))
+    ;; Append chunk to the connection buffer at the process mark
+    (when-let* ((buffer (process-buffer proc))
+                ((buffer-live-p buffer)))
+      (with-current-buffer buffer
+        (goto-char (process-mark proc))
+        (insert chunk)
+        (set-marker (process-mark proc) (point))))
 
-        ;; Append chunk to the connection buffer at the process mark
-        (when-let* ((buffer (process-buffer proc))
-                    ((buffer-live-p buffer)))
-          (with-current-buffer buffer
-            (goto-char (process-mark proc))
-            (insert chunk)
-            (set-marker (process-mark proc) (point))))
-
-        (http-server-ws--process-frames proc))
-    ;; Stop errors from escaping a server running in the background
-    ;; unless `debug-on-error'
-    ((debug error) nil)))
+    (http-server-ws--process-frames proc)))
 
 (defun http-server-ws--receiving-p (proc)
   "Return non-nil if frames from PROC should still be processed."
@@ -620,25 +632,20 @@ nothing if the connection is already closed."
 Called when the underlying TCP connection closes or errors.  Unless the
 connection is already closed, it closed without a close frame from the
 client, so call :on-close with code 1006 (abnormal closure)."
-  (condition-case nil
-      (handler-bind
-          ((error (lambda (err) (http-server-ws--handle-error proc err))))
-        (unless (string-prefix-p "open" event)
+  (http-server-ws--with-error-handling proc
+    (unless (string-prefix-p "open" event)
+      (http-server--log proc
+        (trace (format "Process event: %s" (string-trim event))))
+      (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
+        ;; RFC 6455 §7.1.5: Without a close frame from the client, the
+        ;; close code is 1006, even if the server has sent a close frame
+        (let ((server-closed (process-get proc :closed-by-server)))
+          (setf (plist-get (process-get proc :websocket) :server-closed) server-closed)
           (http-server--log proc
-            (trace (format "Process event: %s" (string-trim event))))
-          (unless (eq (plist-get (process-get proc :websocket) :state) 'closed)
-            ;; RFC 6455 §7.1.5: Without a close frame from the client, the
-            ;; close code is 1006, even if the server has sent a close frame
-            (let ((server-closed (process-get proc :closed-by-server)))
-              (setf (plist-get (process-get proc :websocket) :server-closed) server-closed)
-              (http-server--log proc
-                (info (if server-closed
-                          "Connection closed by the server without closing handshake (1006)"
-                        "Abnormal closure (1006)")))))
-          (http-server-ws--finish proc 1006 "")))
-    ;; Stop errors from escaping a server running in the background
-    ;; unless `debug-on-error'
-    ((debug error) nil)))
+            (info (if server-closed
+                      "Connection closed by the server without closing handshake (1006)"
+                    "Abnormal closure (1006)")))))
+      (http-server-ws--finish proc 1006 ""))))
 
 ;;; Public API
 
