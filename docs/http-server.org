@@ -65,7 +65,7 @@ Stop it with:
 
   NAME determines the process name for the server and client connections. It defaults to ~"http-server"~.
 
-  HOST and PORT specify the network address to bind to. HOST defaults to the loopback address ~"127.0.0.1"~, so only local programs can connect. Pass ~"0.0.0.0"~ to bind to all interfaces. The default of ~t~ for PORT chooses any free port. Use ~http-server-url~ to discover the URL of the server when using a random port.
+  HOST and PORT specify the network address to bind to. HOST defaults to the loopback address ~"127.0.0.1"~, so only local programs can connect. Pass ~"0.0.0.0"~ to bind to all interfaces. The default of ~t~ for PORT chooses any free port. Use ~http-server-url~ or ~http-server-port~ to discover the URL or port of the server when using a random port.
 
   SERVER-NAME is the canonical DNS name or IP address of the server, for example a DNS name of the machine when HOST is ~"0.0.0.0"~. It defaults to HOST, except for symbolic HOST values such as ~'local~ and addresses of all interfaces such as ~"0.0.0.0"~, for which it defaults to the loopback address.
 
@@ -822,6 +822,10 @@ An example log at ~trace~ level could, for example, look like
     (http-server-url my-server "/api?q=ä")          ;=> "http://127.0.0.1:54321/api?q=%C3%A4"
     (http-server-url my-server "/ws" :protocol "ws") ;=> "ws://127.0.0.1:54321/ws"
   #+end_src
+
+- Function: http-server-port server ::
+
+  Return the port number that SERVER listens on, for example to pass it to an external program. This is the actual port if the server was started with the default ~:port t~.
 
 * HTTP Feature Summary
 

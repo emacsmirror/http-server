@@ -71,7 +71,7 @@ and check them in the test body."
     (make-network-process :name "raw-client"
                           :buffer buffer
                           :host "127.0.0.1"
-                          :service (process-contact server :service)
+                          :service (http-server-port server)
                           :coding 'binary
                           :sentinel #'ignore)))
 

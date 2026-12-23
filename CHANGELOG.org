@@ -39,6 +39,8 @@ http-server now requires the [[https://elpa.gnu.org/packages/cond-star.html][con
 If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronously, the server responds with =400 Bad Request= instead of =500 Internal Server Error=.
 *** ~:server-name~ parameter for ~http-server-start~
 ~:server-name~ sets the host name or IP address in the URLs of ~http-server-url~, for example a DNS name for a server on =0.0.0.0=. It defaults to ~:host~ or, for symbolic hosts and addresses of all interfaces, to the loopback address.
+*** ~http-server-port~
+~http-server-port~ returns the port number of a server, for example after starting it on a random port.
 *** http-server now registers itself ~info-lookup~
 So you can now look up http-server symbols with ~info-lookup-symbol~ (=C-h S=) and [[https://github.com/Wilfred/helpful][helpful]] will show =View in Manual= links on its help pages.
 ** Fixed

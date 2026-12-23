@@ -317,7 +317,7 @@ HOST and PORT specify the network address to bind to.  HOST defaults to
 the loopback address, so only local programs can connect.  Pass
 \"0.0.0.0\" to bind to all interfaces.  The default of t for PORT
 chooses any free port.  `http-server-url' returns the URL of the server
-with the chosen port.
+with the chosen port and `http-server-port' just the port.
 
 SERVER-NAME is the canonical DNS name or IP address of the server, for
 example a DNS name of the machine when HOST is \"0.0.0.0\".  It defaults
@@ -1579,9 +1579,13 @@ Signal `http-server-bad-request' if a name or value is not valid UTF-8."
 (cl-defun http-server-url (server &optional (path "/") &key (protocol "http"))
   "Return the URL of PATH on SERVER with PROTOCOL."
   (let ((host (http-server--uri-host (process-get server :server-name)))
-        (port (process-contact server :service))
+        (port (http-server-port server))
         (path (if (string-prefix-p "/" path) path (concat "/" path))))
     (url-encode-url (format "%s://%s:%d%s" protocol host port path))))
+
+(defun http-server-port (server)
+  "Return the port number that SERVER listens on."
+  (process-contact server :service))
 
 (defun http-server-log-buffer (server)
   "Return the log buffer of SERVER."
