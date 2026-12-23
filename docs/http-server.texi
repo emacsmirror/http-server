@@ -161,9 +161,9 @@ If KILL-LOG-BUFFER is non-nil@comma{} @code{http-server-stop} kills the log buff
 
 If KILL-CONNECTION-BUFFERS is @code{t} (the default)@comma{} connection buffers are killed when connections close.
 
-By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Requests with other methods get @samp{501 Not Implemented}.
+By default@comma{} the server accepts only the standard methods and headers listed in @code{http-server-methods} and @code{http-server-headers}. To accept others@comma{} pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS@comma{} respectively. Symbols in EXTRA-HEADERS take precedence over the ones in @code{http-server-headers}@comma{} i.e. if they differ in case@comma{} except for headers that the server itself uses such as @code{Host}. Requests with other methods get @samp{501 Not Implemented}.
 
-UNKNOWN-HEADER-FUNCTION is called as @code{(funcall UNKNOWN-HEADER-FUNCTION NAME)} for each header not in @code{http-server-headers} or EXTRA-HEADERS@comma{} where NAME is the raw header name string. It must return @code{nil} to drop the header or a symbol or string to use as the header name. The default is @code{#'ignore}@comma{} which drops all unknown headers. Use @code{#'identity} to keep them as strings or @code{#'downcase} to keep them as lowercase strings@comma{} so that @code{(assoc "x-request-id" headers)} finds them regardless of the client's spelling. For header names known in advance@comma{} it is always preferable to pass them as EXTRA-HEADERS@.
+UNKNOWN-HEADER-FUNCTION is called as @code{(funcall UNKNOWN-HEADER-FUNCTION NAME)} for each header not in @code{http-server-headers} or EXTRA-HEADERS@comma{} where NAME is the raw header name string. It must return @code{nil} to drop the header or a symbol or string to use as the header name. The default is @code{#'ignore}@comma{} which drops all unknown headers. Use @code{#'identity} to keep them as strings or @code{#'downcase} to keep them as lowercase strings@comma{} so that @code{(assoc "x-request-id" headers)} finds them regardless of the client's spelling. For header names known in advance@comma{} it is always preferable to pass them as EXTRA-HEADERS@comma{} because a header is no longer passed to UNKNOWN-HEADER-FUNCTION when a later release adds it to @code{http-server-headers}.
 @end defun
 
 @defun http-server-stop server
@@ -279,7 +279,7 @@ The list of HTTP methods that every server accepts@comma{} as uppercase symbols.
 @end defvar
 
 @defvar http-server-headers
-The list of header field names that every server knows@comma{} as symbols in canonical capitalization. This is a constant. To add other headers@comma{} pass @code{:extra-headers} to @code{http-server-start}.
+The list of header field names that every server knows@comma{} as symbols in canonical capitalization. This is a constant. If you rely on a header that is not in the list@comma{} pass it as @code{:extra-headers} to @code{http-server-start}@comma{} so that its name stays the same even if the header is added to the built-in list later.
 @end defvar
 
 @node Responses

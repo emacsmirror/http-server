@@ -170,8 +170,17 @@ official registry at URL
      WWW-Authenticate X-Content-Type-Options X-Frame-Options)
   "Known HTTP header field names in canonical capitalization.
 
+Any release may add names, see EXTRA-HEADERS in `http-server-start'.
 See URL `https://www.iana.org/assignments/http-fields/http-fields.xhtml'
 for the official registry.")
+
+(defconst http-server--reserved-headers
+  '( Connection Content-Length Date Host Origin Sec-WebSocket-Accept
+     Sec-WebSocket-Extensions Sec-WebSocket-Key Sec-WebSocket-Protocol
+     Sec-WebSocket-Version Transfer-Encoding Upgrade)
+  "Headers that http-server itself looks up or sends by their symbol.
+
+Their spelling cannot be changed with :extra-headers.")
 
 (defconst http-server--field-name-regexp
   (rx string-start
@@ -462,7 +471,9 @@ connections are closed.
 By default, the server accepts only the standard methods and headers
 listed in `http-server-methods' and `http-server-headers'.  To accept
 others, pass lists of method and header symbols as EXTRA-METHODS and
-EXTRA-HEADERS, respectively.
+EXTRA-HEADERS, respectively.  Symbols in EXTRA-HEADERS take precedence
+over the ones in `http-server-headers', i.e. if they differ in case,
+except for headers that the server itself uses such as Host.
 
 UNKNOWN-HEADER-FUNCTION is called as (funcall UNKNOWN-HEADER-FUNCTION
 NAME) for each header not in `http-server-headers' or EXTRA-HEADERS,
@@ -489,9 +500,9 @@ for lookups with `assoc'."
           (let ((h (make-hash-table :test 'equal
                                     :size (+ (length http-server-headers)
                                              (length extra-headers)))))
-            (dolist (name http-server-headers)
+            (dolist (name http-server--reserved-headers)
               (puthash (downcase (symbol-name name)) name h))
-            (dolist (name extra-headers h)
+            (dolist (name extra-headers)
               (unless (string-match-p http-server--field-name-regexp (symbol-name name))
                 (signal 'http-server-error (list (format "Invalid extra header %S" name))))
               (let* ((key (downcase (symbol-name name)))
@@ -500,7 +511,13 @@ for lookups with `assoc'."
                 (unless (eq known name)
                   (signal 'http-server-error
                           (list (format "Extra header %s clashes with %s" name known))))
-                (puthash key name h)))))
+                (puthash key name h)))
+            ;; Extra headers take precedence, so that additions to
+            ;; `http-server-headers' do not break existing users
+            (dolist (name http-server-headers h)
+              (let ((key (downcase (symbol-name name))))
+                (unless (gethash key h)
+                  (puthash key name h))))))
          (known-header-symbols
           (let ((h (make-hash-table :test 'eq :size (hash-table-count known-headers))))
             (maphash (lambda (_key name) (puthash name t h)) known-headers)

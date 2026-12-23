@@ -83,9 +83,9 @@ Stop it with:
 
   If KILL-CONNECTION-BUFFERS is ~t~ (the default), connection buffers are killed when connections close.
 
-  By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Requests with other methods get =501 Not Implemented=.
+  By default, the server accepts only the standard methods and headers listed in ~http-server-methods~ and ~http-server-headers~. To accept others, pass lists of method and header symbols as EXTRA-METHODS and EXTRA-HEADERS, respectively. Symbols in EXTRA-HEADERS take precedence over the ones in ~http-server-headers~, i.e. if they differ in case, except for headers that the server itself uses such as ~Host~. Requests with other methods get =501 Not Implemented=.
 
-  UNKNOWN-HEADER-FUNCTION is called as ~(funcall UNKNOWN-HEADER-FUNCTION NAME)~ for each header not in ~http-server-headers~ or EXTRA-HEADERS, where NAME is the raw header name string. It must return ~nil~ to drop the header or a symbol or string to use as the header name. The default is ~#'ignore~, which drops all unknown headers. Use ~#'identity~ to keep them as strings or ~#'downcase~ to keep them as lowercase strings, so that ~(assoc "x-request-id" headers)~ finds them regardless of the client's spelling. For header names known in advance, it is always preferable to pass them as EXTRA-HEADERS.
+  UNKNOWN-HEADER-FUNCTION is called as ~(funcall UNKNOWN-HEADER-FUNCTION NAME)~ for each header not in ~http-server-headers~ or EXTRA-HEADERS, where NAME is the raw header name string. It must return ~nil~ to drop the header or a symbol or string to use as the header name. The default is ~#'ignore~, which drops all unknown headers. Use ~#'identity~ to keep them as strings or ~#'downcase~ to keep them as lowercase strings, so that ~(assoc "x-request-id" headers)~ finds them regardless of the client's spelling. For header names known in advance, it is always preferable to pass them as EXTRA-HEADERS, because a header is no longer passed to UNKNOWN-HEADER-FUNCTION when a later release adds it to ~http-server-headers~.
 
 - Function: http-server-stop server ::
 
@@ -190,7 +190,7 @@ http-server supports both fixed-length (Content-Length) and chunked (Transfer-En
 
 - Variable: http-server-headers ::
 
-  The list of header field names that every server knows, as symbols in canonical capitalization. This is a constant. To add other headers, pass ~:extra-headers~ to ~http-server-start~.
+  The list of header field names that every server knows, as symbols in canonical capitalization. This is a constant. If you rely on a header that is not in the list, pass it as ~:extra-headers~ to ~http-server-start~, so that its name stays the same even if the header is added to the built-in list later.
 
 * Responses
 #+cindex: response plist

@@ -595,6 +595,24 @@ xyz\r
                                 :status 200))
       (should (equal (alist-get 'X-Emacs-Header (plist-get request :headers)) "1.0")))))
 
+(ert-deftest http-server-extra-headers-override-known-headers ()
+  "The spelling in :extra-headers replaces the one in `http-server-headers'."
+  (let (request)
+    (hst-with-server server (hst-start :on-request
+                                       (lambda (r)
+                                         (setq request r)
+                                         '(:headers ((Etag . "1"))))
+                                       :extra-headers '(Etag))
+      (hst-with-raw-connection conn server
+        (let ((response (hst-raw-response conn (hst-raw-request "GET" "/" "ETag: 2"))))
+          (should (string-search "\r\nEtag: 1\r\n" response))
+          (should (equal (alist-get 'Etag (plist-get request :headers)) "2")))))))
+
+(ert-deftest http-server-rejects-clashing-extra-headers ()
+  "Signal an error for respelled reserved headers and ambiguous extra headers."
+  (dolist (extra-headers '((HOST) (Sec-Websocket-Key) (X-Custom x-custom)))
+    (should-error (hst-start :extra-headers extra-headers) :type 'http-server-error)))
+
 (ert-deftest http-server-unknown-headers-ignored-by-default ()
   "Check that unknown headers are silently dropped by default."
   (let (request)
