@@ -436,9 +436,13 @@ REQUEST is the request plist and SEND-RESPONSE is a function that sends
 a response to CONNECTION.  If the response has status
 101 (Switching-Protocols), the connection stays open after sending the
 response and ON-UPGRADE is expected to assume control of the connection.
-CONNECTION is the network connection to the client, see info
-node `(elisp)Network'.  Use `http-server-ws-upgrade-handler' from
-http-server-ws.el to create a WebSocket upgrade handler.
+Instead of calling SEND-RESPONSE, ON-UPGRADE can return the symbol
+`decline', for example if it does not support the requested protocol.
+Then the request is handled by ON-REQUEST as if it had no Upgrade
+header.  Any other return value is ignored.  CONNECTION is the network
+connection to the client, see info node `(elisp)Network'.  Use
+`http-server-ws-upgrade-handler' from http-server-ws.el to create a
+WebSocket upgrade handler.
 
 If no LOG-BUFFER is given, a buffer named *NAME* is created
 automatically for logging.  Set LOG-BUFFER to nil explicitly to disable
@@ -717,11 +721,19 @@ one of them quits, quit after calling the others and cleaning up."
     (when quit
       (signal (car quit) (cdr quit)))))
 
+(defun http-server--header-tokens (headers name)
+  "Return the elements of all NAME headers in HEADERS as a list of strings.
+
+Repeated headers form a single list and empty elements are ignored (RFC
+9110 §5.3, §5.6.1).  Only for headers whose elements are tokens, because
+quoted strings could contain commas."
+  (cl-loop for (header . value) in headers
+           when (eq header name)
+           append (split-string value "," t "[ \t]*")))
+
 (defun http-server--connection-close-p (headers)
   "Return non-nil if HEADERS contain any Connection header with close."
-  (cl-loop for (name . value) in headers
-           thereis (and (eq name 'Connection)
-                        (member-ignore-case "close" (split-string value "," t "[ \t]*")))))
+  (member-ignore-case "close" (http-server--header-tokens headers 'Connection)))
 
 (defun http-server--begin-response (proc request close)
   "Prepare connection PROC for responding to REQUEST.
@@ -905,16 +917,19 @@ until the current one has been processed."
                   (cond*
                    ;; Any request could be an Upgrade request, so check that first
                    ((bind-and* (_ (alist-get 'Upgrade (plist-get request :headers)))
-                               (on-upgrade (http-server--get proc :on-upgrade)))
-                    (funcall on-upgrade proc request
-                             (lambda (response)
-                               (http-server--send-response
-                                proc request-id response
-                                :upgrade (pcase (plist-get response :status)
-                                           (101 t)
-                                           ('Switching-Protocols t)
-                                           ((and (pred stringp)
-                                                 (pred (string-prefix-p "101 "))) t))))))
+                               (on-upgrade (http-server--get proc :on-upgrade))
+                               (send-response
+                                (lambda (response)
+                                  (http-server--send-response
+                                   proc request-id response
+                                   :upgrade (pcase (plist-get response :status)
+                                              (101 t)
+                                              ('Switching-Protocols t)
+                                              ((and (pred stringp)
+                                                    (pred (string-prefix-p "101 "))) t)))))
+                               (_ (let ((upgrade-decision (funcall on-upgrade proc request send-response)))
+                                    (not (eq upgrade-decision 'decline)))))
+                    t)
                    ((bind-and* (on-request (http-server--get proc :on-request)))
                     (funcall on-request request
                              (lambda (response)

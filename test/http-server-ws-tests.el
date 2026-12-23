@@ -39,18 +39,24 @@
   "RFC 6455 example Sec-WebSocket-Key value.")
 
 (cl-defun hst-ws-make-upgrade-request (&key (method "GET") (path "/") (host "localhost")
-                                            (version "13") (key hst-ws-upgrade-key) origin)
+                                            (version "13") (key hst-ws-upgrade-key) origin
+                                            (upgrade "websocket") (connection "Upgrade")
+                                            protocols)
   "Build a raw WebSocket upgrade request string.
-METHOD, PATH, HOST, VERSION, and KEY are keyword arguments with sensible defaults.
-Set KEY to nil to omit the Sec-WebSocket-Key header.  ORIGIN is the
-Origin header, if any."
+METHOD, PATH, HOST, VERSION, KEY, UPGRADE and CONNECTION are keyword
+arguments with sensible defaults.  Set KEY to nil to omit the
+Sec-WebSocket-Key header.  ORIGIN is the Origin header, if any.
+PROTOCOLS is a list of values for repeated Sec-WebSocket-Protocol
+headers."
   (concat method " " path " HTTP/1.1\r\n"
           "Host: " host "\r\n"
-          "Upgrade: websocket\r\n"
-          "Connection: Upgrade\r\n"
+          "Upgrade: " upgrade "\r\n"
+          "Connection: " connection "\r\n"
           (when key (concat "Sec-WebSocket-Key: " key "\r\n"))
           "Sec-WebSocket-Version: " version "\r\n"
           (when origin (concat "Origin: " origin "\r\n"))
+          (mapconcat (lambda (value) (concat "Sec-WebSocket-Protocol: " value "\r\n"))
+                     protocols)
           "\r\n"))
 
 (defmacro hst-with-websocket (ws form &rest body)
@@ -373,6 +379,83 @@ This simulates two frames arriving in quick succession."
       (let ((response (hst-raw-received conn 1)))
         (should (= (hst-raw-status response) 200))))))
 
+(ert-deftest http-server-ws-declines-other-upgrades ()
+  "Requests that do not ask for WebSocket are handled by :on-request."
+  (hst-with-server server
+      (hst-start
+       :on-request (lambda (request)
+                     (list :body (format "normal %s" (plist-get request :method))))
+       :on-upgrade (http-server-ws-upgrade-handler
+                    (lambda (_req) (list :on-message #'ignore))))
+    (pcase-dolist (`(,method ,upgrade ,connection)
+                   '(("GET" "h2c" "Upgrade, HTTP2-Settings")
+                     ("POST" "h2c" "Upgrade, HTTP2-Settings")
+                     ("GET" "websocket2" "Upgrade")
+                     ("GET" "websocket" "keep-alive")))
+      (hst-with-raw-connection conn server
+        (let ((response (hst-raw-response
+                         conn (hst-ws-make-upgrade-request
+                               :method method :upgrade upgrade :connection connection))))
+          (should (= (hst-raw-status response) 200))
+          (should (string-search (concat "normal " method) response)))))))
+
+(ert-deftest http-server-ws-upgrade-header-lists ()
+  "Upgrade and Connection are case-insensitive lists, possibly in repeated fields."
+  (hst-with-server server
+      (hst-start
+       :on-upgrade (http-server-ws-upgrade-handler
+                    (lambda (_req) (list :on-message #'ignore))))
+    (pcase-dolist (`(,upgrade ,connection)
+                   '(("h2c, WebSocket" "keep-alive, upgrade")
+                     ("h2c\r\nUpgrade: websocket" "keep-alive\r\nConnection: Upgrade")))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request
+                                   :upgrade upgrade :connection connection))
+        (should (= (hst-raw-status (hst-raw-received conn 1)) 101))))))
+
+(ert-deftest http-server-ws-subprotocols ()
+  "The handler gets the requested subprotocols as a list and can select one."
+  (pcase-dolist (`(,header-lines ,expected)
+                 '((() nil)
+                   (("chat") ("chat"))
+                   (("chat, superchat") ("chat" "superchat"))
+                   ;; Repeated headers form a single list (RFC 9110 §5.3)
+                   (("chat" "v2.chat,superchat") ("chat" "v2.chat" "superchat"))
+                   ;; Empty elements are ignored (RFC 9110 §5.6.1.2)
+                   ((" , chat ,\t,superchat,") ("chat" "superchat"))
+                   (("") nil)))
+    (let ((protocols 'not-called))
+      (hst-with-server server
+          (hst-start
+           :on-upgrade (http-server-ws-upgrade-handler
+                        (lambda (request)
+                          (setq protocols (plist-get request :protocols))
+                          (list :on-message #'ignore :protocol (car protocols)))))
+        (hst-with-raw-connection conn server
+          (let ((response (hst-raw-response
+                           conn (hst-ws-make-upgrade-request
+                                 :protocols header-lines))))
+            (should (= (hst-raw-status response) 101))
+            (should (equal protocols expected))
+            (should (equal (hst-raw-header response "Sec-WebSocket-Protocol")
+                           (take 1 expected)))))))))
+
+(ert-deftest http-server-ws-async-handler-cannot-decline ()
+  "The return value of an asynchronous ON-WEBSOCKET has no meaning."
+  (let (requested)
+    (hst-with-server server
+        (hst-start
+         :on-request (lambda (_req) (setq requested t) nil)
+         :on-upgrade (http-server-ws-upgrade-handler
+                      (lambda (_request respond)
+                        (run-at-time 0 nil respond (list :on-message #'ignore))
+                        'decline)
+                      :async t))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request))
+        (should (= (hst-raw-status (hst-raw-received conn 1)) 101))
+        (should-not requested)))))
+
 (ert-deftest http-server-ws-upgrade-asynchronously ()
   "An asynchronous handler can accept the upgrade after it has returned."
   (hst-with-server server
@@ -385,16 +468,19 @@ This simulates two frames arriving in quick succession."
       (process-send-string conn (hst-ws-make-upgrade-request))
       (should (= (hst-raw-status (hst-raw-received conn 1)) 101)))))
 
-(ert-deftest http-server-ws-upgrade-handler-returns-nil ()
-  "Handler returning nil results in default response."
-  (hst-with-server server
-      (hst-start
-       :on-upgrade (http-server-ws-upgrade-handler (lambda (_req) nil))
-       :default-status 'Not-Found)
-    (hst-with-raw-connection conn server
-      (process-send-string conn (hst-ws-make-upgrade-request))
-      (let ((response (hst-raw-received conn 1)))
-        (should (= (hst-raw-status response) 404))))))
+(ert-deftest http-server-ws-rejection-status ()
+  "Rejections without a status get 404 instead of :default-status."
+  (pcase-dolist (`(,result . ,status)
+                 '((nil . 404)
+                   ((:body "no") . 404)
+                   ((:status Gone) . 410)))
+    (hst-with-server server
+        (hst-start
+         :on-upgrade (http-server-ws-upgrade-handler (lambda (_req) result))
+         :default-status 'OK)
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request))
+        (should (= (hst-raw-status (hst-raw-received conn 1)) status))))))
 
 (ert-deftest http-server-ws-upgrade-wrong-version ()
   "Wrong Sec-WebSocket-Version results in 426."

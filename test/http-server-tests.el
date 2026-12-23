@@ -781,6 +781,19 @@ xyz\r
                                      "Date")
                      '("Thu, 01 Jan 1970 00:00:00 GMT"))))))
 
+(ert-deftest http-server-upgrade-handler-declines ()
+  "A declined upgrade is handled like a normal request."
+  (pcase-dolist (`(,on-request . ,status)
+                 `((,(lambda (_request) '(:status OK)) . 200)
+                   (nil . 404)))
+    (hst-with-server server
+        (hst-start :on-upgrade (lambda (&rest _) 'decline)
+                   :on-request on-request)
+      (hst-with-raw-connection conn server
+        (should (= (hst-raw-status
+                    (hst-raw-response conn (hst-raw-request "GET" "/" "Upgrade: h2c")))
+                   status))))))
+
 (ert-deftest http-server-rejects-interim-responses ()
   "A 1xx response would end the exchange before the final response."
   (hst-with-server server (hst-start

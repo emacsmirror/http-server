@@ -63,6 +63,8 @@
 The returned handler is a function of three arguments (PROC REQUEST
 SEND-RESPONSE) as required by the :on-upgrade calling convention.  It
 validates the WebSocket handshake and, if valid, calls ON-WEBSOCKET.
+Requests that do not ask for an upgrade to WebSocket, but, for example,
+for HTTP/2 instead, are declined, so :on-request handles them.
 
 ALLOWED-ORIGINS is a list of additional origins such as
 \"https://example.com\" whose web pages may connect.  Otherwise, pages
@@ -81,7 +83,9 @@ a list of subprotocol strings from Sec-WebSocket-Protocol headers.
 
 RESULT must be a plist with an :on-message key to accept the upgrade.
 If RESULT does not contain :on-message, it is interpreted as a normal
-HTTP response plist and the upgrade is rejected.
+HTTP response plist and the upgrade is rejected.  If it has no :status,
+for example because RESULT is nil, the status is 404 Not Found instead
+of the :default-status of the server.
 
 Accepted RESULT keys:
 
@@ -154,11 +158,19 @@ a plist with at least :on-message.  To reject, it responds with a normal
 HTTP response plist.  SEND-RESPONSE is a callback to send an
 asynchronous HTTP response, such as 101 Switching Protocols to accept
 the WebSocket connection.  ALLOWED-ORIGINS is as in
-`http-server-ws-upgrade-handler'."
+`http-server-ws-upgrade-handler'.
+
+Return `decline' if REQUEST does not ask for WebSocket, otherwise nil."
   (catch 'http-server-ws--upgrade-done
     (let* ((headers (plist-get request :headers))
            (version (alist-get 'Sec-WebSocket-Version headers))
            (key (alist-get 'Sec-WebSocket-Key headers)))
+
+      ;; Clients such as curl --http2 offer other protocols in normal
+      ;; requests and RFC 9110 §7.8 allows ignoring them
+      (unless (and (member-ignore-case "websocket" (http-server--header-tokens headers 'Upgrade))
+                   (member-ignore-case "upgrade" (http-server--header-tokens headers 'Connection)))
+        (throw 'http-server-ws--upgrade-done 'decline))
 
       ;; RFC 6455 §4.2.1: opening handshake MUST be a GET request
       (when (not (eq (plist-get request :method) 'GET))
@@ -184,13 +196,8 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
         (funcall send-response '(:status Forbidden))
         (throw 'http-server-ws--upgrade-done nil))
 
-      ;; Parse Sec-WebSocket-Protocol headers (comma-separated values allowed)
-      (let* ((protocol-headers
-              (cl-loop for (name . value) in headers
-                       when (eq name 'Sec-WebSocket-Protocol)
-                       append (mapcar #'string-trim (split-string value ","))))
-             (augmented-request (plist-put (copy-sequence request)
-                                           :protocols protocol-headers))
+      (let* ((protocols (http-server--header-tokens headers 'Sec-WebSocket-Protocol))
+             (augmented-request (plist-put (copy-sequence request) :protocols protocols))
              (accept-key (http-server-ws--accept-key key))
              (respond
               (lambda (result)
@@ -205,8 +212,13 @@ the WebSocket connection.  ALLOWED-ORIGINS is as in
                       (funcall send-response `( :status Switching-Protocols
                                                 :headers ,response-headers))
                       (http-server-ws--install proc result))
-                  (funcall send-response result)))))
-        (funcall on-websocket augmented-request respond)))))
+                  (funcall send-response
+                           (if (plist-get result :status)
+                               result
+                             `(:status Not-Found ,@result)))))))
+        (funcall on-websocket augmented-request respond)
+        ;; Do not let ON-WEBSOCKET decline by accident
+        nil))))
 
 (defmacro http-server-ws--with-error-handling (proc &rest body)
   "Execute BODY and fail WebSocket connection PROC if it signals or quits.

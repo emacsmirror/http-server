@@ -73,7 +73,7 @@ Stop it with:
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 
-  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Use ~http-server-ws-upgrade-handler~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
+  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Instead of calling SEND-RESPONSE, the handler can return the symbol ~decline~, for example if it does not support the requested protocol. Then ON-REQUEST handles the request as if it had no =Upgrade= header. Any other return value is ignored. Use ~http-server-ws-upgrade-handler~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
 
   LOG-BUFFER controls where log messages go. If not given, a buffer named =*NAME*= is created automatically. Set LOG-BUFFER to ~nil~ explicitly to disable logging. See [[*Logging]].
 
@@ -344,7 +344,7 @@ Since TCP disconnection is asynchronous, the abort function can run before or af
 #+cindex: WebSocket
 #+cindex: upgrade, WebSocket
 
-http-server supports the WebSocket protocol (RFC 6455) via the ~:on-upgrade~ parameter of ~http-server-start~ combined with ~http-server-ws-upgrade-handler~ from =http-server-ws.el=. ~http-server-ws-upgrade-handler~ validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing ~:on-message~, the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code, or just returning ~nil~ to produce the ~:default-status~ response).
+http-server supports the WebSocket protocol (RFC 6455) via the ~:on-upgrade~ parameter of ~http-server-start~ combined with ~http-server-ws-upgrade-handler~ from =http-server-ws.el=. ~http-server-ws-upgrade-handler~ validates the WebSocket handshake and calls the handler. If the handler returns an acceptance plist containing ~:on-message~, the connection is upgraded to WebSocket. Otherwise the return value is treated as a normal HTTP response (enabling custom rejection with any status code, or just returning ~nil~ to respond with =404 Not Found=).
 
 Here is a complete echo server example:
 
@@ -362,12 +362,12 @@ Here is a complete echo server example:
                                    (http-server-ws-send conn type msg))
                      :on-close   (lambda (conn code reason)
                                    (message "Client closed: %d %s" code reason))))
-              (_ nil))))))  ; reject other paths with default-status
+              (_ nil))))))  ; reject other paths with 404 Not Found
 #+end_src
 
 - Function: http-server-ws-upgrade-handler on-websocket &key async allowed-origins ::
 
-  Return an upgrade handler for use as ~:on-upgrade~ in ~http-server-start~. The returned handler is a function of three arguments ~(PROC REQUEST SEND-RESPONSE)~ as required by ~:on-upgrade~. It validates the WebSocket request and, if valid, calls ON-WEBSOCKET with the request.
+  Return an upgrade handler for use as ~:on-upgrade~ in ~http-server-start~. The returned handler is a function of three arguments ~(PROC REQUEST SEND-RESPONSE)~ as required by ~:on-upgrade~. It validates the WebSocket request and, if valid, calls ON-WEBSOCKET with the request. Requests that do not ask for an upgrade to WebSocket, but instead to HTTP/2, for example, are declined, so ~:on-request~ handles them.
 
   ON-WEBSOCKET is synchronous by default, so it is called with the request and must return its result. If ASYNC is ~t~, it receives a continuation RESPOND as its second argument and must ~(funcall RESPOND RESULT)~ exactly once, like an asynchronous request handler (see [[*Request Handlers]]).
 
@@ -375,7 +375,7 @@ Here is a complete echo server example:
 
   The request plist passed to the ON-WEBSOCKET callback has the same shape as an HTTP request (see [[*Requests]]), plus an additional ~:protocols~ property. Its value is a list of subprotocol strings from the client's =Sec-WebSocket-Protocol= headers, or ~nil~ if none were requested.
 
-When ON-WEBSOCKET wants to accept the WebSocket connection, it must return (synchronously or asynchronously) a plist containing at least the key ~:on-message~. Then http-server completes the upgrade (sends =101 Switching Protocols=) and installs the ~:on-message~ callback and any others. To reject the WebSocket connection, just return a basic HTTP response plist, see [[*Responses]].
+When ON-WEBSOCKET wants to accept the WebSocket connection, it must return (synchronously or asynchronously) a plist containing at least the key ~:on-message~. Then http-server completes the upgrade (sends =101 Switching Protocols=) and installs the ~:on-message~ callback and any others. To reject the WebSocket connection, just return a basic HTTP response plist, see [[*Responses]]. If it has no ~:status~, it is sent with =404 Not Found= instead of the ~:default-status~ of the server.
 
 The supported properties and callbacks for WebSockets are
 

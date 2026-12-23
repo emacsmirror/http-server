@@ -15,7 +15,7 @@ Whether ~:on-request~ and the handler of ~http-server-ws-upgrade-handler~ are as
 *** Verify Origin header of WebSockets
 ~http-server-ws-upgrade-handler~ now rejects connections from other websites with =403 Forbidden= by default. Pass a list to ~:allowed-origins~ to accept further origins, such as a browser extension, or ~t~ to restore the old behavior.
 *** Default response status is =200 OK=
-If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~.
+If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ instead of ~'Not-Found~. WebSocket handlers that reject a connection without a ~:status~, for example by returning ~nil~, still respond with =404 Not Found=, regardless of ~:default-status~.
 *** Response header name normalization
 Like in requests, response headers must either be canonical symbols from ~http-server-headers~ or ~:extra-headers~ such as ~Content-Type~ or strings such as ~"X-Request-Id"~. String names of known headers in any capitalization, such as ~"date"~, are converted to their symbol like in requests, so they replace the automatic =Date= header or close the connection with ~"connection"~ as expected. Other symbols, such as ~date~ or undeclared custom headers, are an error and send =500 Internal Server Error=.
 *** Framing headers in responses are rejected
@@ -43,13 +43,19 @@ If ~:on-request~ or ~:on-upgrade~ signals ~http-server-bad-request~ synchronousl
 ~:server-name~ sets the host name or IP address in the URLs of ~http-server-url~, for example a DNS name for a server on =0.0.0.0=. It defaults to ~:host~ or, for symbolic hosts and addresses of all interfaces, to the loopback address.
 *** ~http-server-port~
 ~http-server-port~ returns the port number of a server, for example after starting it on a random port.
+*** Upgrade handlers can decline requests
+An ~:on-upgrade~ handler can return ~'decline~ instead of responding to have ~:on-request~ handle the request as if it had no =Upgrade= header.
 *** More status codes
 ~:status~ now also accepts the registered status codes 207, 208, 226, 423, 424, 425, 428, 429, 431, 451, 506, 507, 508 and 511 as integers or symbols such as ~Too-Many-Requests~.
 *** http-server now registers itself ~info-lookup~
 So you can now look up http-server symbols with ~info-lookup-symbol~ (=C-h S=) and [[https://github.com/Wilfred/helpful][helpful]] will show =View in Manual= links on its help pages.
 ** Fixed
+*** Requests offering other upgrades work alongside WebSockets
+Requests with an =Upgrade= header for another protocol, such as =Upgrade: h2c= from ~curl --http2~, are now handled by ~:on-request~ instead of getting =426 Upgrade Required= or =400 Bad Request= from ~http-server-ws-upgrade-handler~. WebSocket handshakes must now have =websocket= in their =Upgrade= and =upgrade= in their =Connection= header.
 *** User data on processes no longer conflicts with internal state
 http-server now keeps its state on server and connection processes under the single key ~http-server~ (and ~http-server-ws~ for WebSockets). Previously, storing your own data with ~process-put~ under keys such as ~:state~ or ~:server~ broke the connection.
+*** Empty elements in =Sec-WebSocket-Protocol= are ignored
+Empty list elements, such as in =chat,,superchat=, no longer result in empty strings in ~:protocols~ (RFC 9110 §5.6.1.2).
 *** Handler errors no longer interrupt Emacs
 Errors in request handlers and WebSocket callbacks are now only logged to the log buffer after the server has handled them. Previously, they also escaped the process filter, which showed "error in process filter" and paused Emacs or exited it in batch mode. Set ~debug-on-error~ to debug them or log level ~debug~ to log their backtraces.
 *** Multibyte bodies are sent as UTF-8
