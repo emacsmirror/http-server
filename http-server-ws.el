@@ -677,8 +677,8 @@ connection failed."
   "Send MESSAGE over WebSocket connection CONN.
 
 TYPE is \\='text or \\='binary.  For text frames, MESSAGE is a multibyte
-string that will be UTF-8 encoded.  For binary frames, MESSAGE is a
-unibyte string sent as-is.
+string that will be UTF-8 encoded.  For binary frames, a unibyte MESSAGE
+is sent as-is and a multibyte MESSAGE encoded as UTF-8.
 
 Signal `http-server-client-disconnected' if the client has disconnected
 or the connection was closed because of an error, `http-server-error' if
@@ -689,7 +689,7 @@ the server has closed it, for example because of `http-server-stop', and
          (opcode (if text-p #x1 #x2))
          (payload (if text-p
                       (encode-coding-string message 'utf-8-unix)
-                    message)))
+                    (http-server--maybe-encode-utf-8 message))))
     (http-server--log conn
       (debug (format "WS %s (%d bytes)" type (length payload)))
       (trace (http-server--prefix-lines
@@ -700,13 +700,15 @@ the server has closed it, for example because of `http-server-stop', and
 (cl-defun http-server-ws-ping (conn &optional (payload ""))
   "Send a ping frame over WebSocket connection CONN with optional PAYLOAD.
 
-PAYLOAD must be a unibyte string.
+A unibyte PAYLOAD is sent as-is and a multibyte PAYLOAD encoded as
+UTF-8.  Signal `http-server-ws-error' if it is longer than 125 bytes.
 
 Signal `http-server-client-disconnected' if the client has disconnected
 or the connection was closed because of an error, `http-server-error' if
 the server has closed it, for example because of `http-server-stop', and
 `http-server-ws-error' after `http-server-ws-close'."
   (http-server-ws--check-open conn "ping")
+  (setq payload (http-server--maybe-encode-utf-8 payload))
   (http-server--log conn
     (debug (format "Ping (%d bytes)" (length payload)))
     (trace (when (length> payload 0)

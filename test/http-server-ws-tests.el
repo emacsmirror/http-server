@@ -538,6 +538,26 @@ rejected request reaches the handler or gets a status other than 403."
         (hst-wait-for received)
         (should (equal (car received) (unibyte-string 1 2 3 4 5)))))))
 
+(ert-deftest http-server-ws-encodes-multibyte-payloads-as-utf-8 ()
+  "Multibyte binary messages and pings are sent as UTF-8 with their length in bytes."
+  (hst-with-recording-ws-server server events
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (hst-wait-for (hst-ws-events events 'open))
+      (let ((server-conn (caar (hst-ws-events events 'open)))
+            (expected (concat (unibyte-string #x82 2 #xc3 #xa9)
+                              ;; Unibyte strings are sent as-is
+                              (unibyte-string #x82 1 #xe9)
+                              (unibyte-string #x89 6 #xe6 #x97 #xa5 #xe6 #x9c #xac))))
+        (http-server-ws-send server-conn 'binary "é")
+        (http-server-ws-send server-conn 'binary (unibyte-string #xe9))
+        (http-server-ws-ping server-conn "日本")
+        ;; The limit for control frames applies to the encoded payload
+        (should-error (http-server-ws-ping server-conn (make-string 63 ?é))
+                      :type 'http-server-ws-error)
+        (hst-wait-for (length> (hst-raw-received conn 0) (1- (length expected))))
+        (should (equal (hst-raw-received conn 0) expected))))))
+
 (ert-deftest http-server-ws-server-initiated-ping ()
   "Server-initiated ping via `http-server-ws-ping'."
   (let (server-conn pong-received)

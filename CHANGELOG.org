@@ -52,6 +52,8 @@ So you can now look up http-server symbols with ~info-lookup-symbol~ (=C-h S=) a
 Errors in request handlers and WebSocket callbacks are now only logged to the log buffer after the server has handled them. Previously, they also escaped the process filter, which showed "error in process filter" and paused Emacs or exited it in batch mode. Set ~debug-on-error~ to debug them or log level ~debug~ to log their backtraces.
 *** Multibyte bodies are sent as UTF-8
 A multibyte string as ~:body~ or SEND-CHUNK argument is now encoded as UTF-8 instead of signaling an error. Unibyte strings are still sent as-is.
+*** Multibyte binary messages and pings are sent as UTF-8
+~http-server-ws-send~ with type ~'binary~ and ~http-server-ws-ping~ now encode multibyte strings as UTF-8. Previously, non-ASCII characters in them resulted in a wrong frame length, which corrupted the WebSocket stream. Unibyte strings are still sent as-is.
 *** Respond after a quit in a request handler
 If a request handler or a response body function quits, e.g. because of =C-g=, the client now gets =500 Internal Server Error= instead of waiting forever for a response.
 *** Fail WebSocket connections after a quit or an early error in a callback
