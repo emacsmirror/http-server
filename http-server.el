@@ -1417,8 +1417,14 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
         (setq headers (cons `(Content-Length . ,(number-to-string (length body))) headers)))
        ((functionp body)
         (setq headers (cons `(Transfer-Encoding . "chunked") headers)))
+       ((null body)
+        (setq headers (cons `(Content-Length . "0") headers)))
        (t
-        (setq headers (cons `(Content-Length . "0") headers))))
+        (signal 'http-server-error
+                (list (if (symbolp body)
+                          (format "Body function %S is not defined" body)
+                        (format "Body must be nil, a string or a function, not of type %s"
+                                (type-of body)))))))
 
       ;; RFC9110: An origin server with a clock MUST generate a Date header field.
       (unless (assq 'Date headers)

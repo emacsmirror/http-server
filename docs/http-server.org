@@ -226,7 +226,7 @@ To send a field several times, set multiple entries. For example, set multiple c
 
 http-server automatically adds =Date= with the current UTC timestamp (unless you set it yourself) and =Content-Length= for a synchronous body or =Transfer-Encoding: chunked= for an asynchronous one. If a response sets =Content-Length= or =Transfer-Encoding=, it is an error and the response becomes =500 Internal Server Error=. Responses with status 101, 204 or 304 must have a ~nil~ or absent body and get neither =Content-Length= nor =Transfer-Encoding= headers.
 
-~:body~ is either a string or a function for asynchronous streaming. A unibyte string is sent as-is, while a multibyte string is encoded as UTF-8. This means that ~(buffer-string)~, process outputs or ~(format ...)~ strings can be sent directly and will do the right thing (if that means UTF-8 encoding for you). Note that the =Content-Type= header is not set automatically, so the response still has to set it, for example =Content-Type: text/html; charset=utf-8=. To send another encoding, encode the body yourself and declare the charset:
+~:body~ is either a string, a function for asynchronous streaming or ~nil~ for an empty body. A unibyte string is sent as-is, while a multibyte string is encoded as UTF-8. This means that ~(buffer-string)~, process outputs or ~(format ...)~ strings can be sent directly and will do the right thing (if that means UTF-8 encoding for you). Note that the =Content-Type= header is not set automatically, so the response still has to set it, for example =Content-Type: text/html; charset=utf-8=. To send another encoding, encode the body yourself and declare the charset:
 
 #+begin_src emacs-lisp
   `( :status OK

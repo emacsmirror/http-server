@@ -726,6 +726,17 @@ xyz\r
       (dolist (path '("/string" "/function"))
         (should (= (hst-raw-status (hst-raw-get conn path)) 500))))))
 
+(ert-deftest http-server-rejects-unsupported-body-types ()
+  (hst-with-server server (hst-start
+                           :on-request
+                           (lambda (request)
+                             (pcase (plist-get request :path)
+                               ("/list" '(:body ("x")))
+                               ("/undefined-function" '(:body hst-undefined-function)))))
+    (hst-with-raw-connection conn server
+      (dolist (path '("/list" "/undefined-function"))
+        (should (= (hst-raw-status (hst-raw-get conn path)) 500))))))
+
 (ert-deftest http-server-rejects-framing-headers ()
   "The server frames the body, so handler framing headers would conflict."
   (hst-with-server server (hst-start

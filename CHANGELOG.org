@@ -20,6 +20,8 @@ If a response does not explicitly set a ~:status~, it now defaults to ~'OK~ inst
 Like in requests, response headers must either be canonical symbols from ~http-server-headers~ or ~:extra-headers~ such as ~Content-Type~ or strings such as ~"X-Request-Id"~. String names of known headers in any capitalization, such as ~"date"~, are converted to their symbol like in requests, so they replace the automatic =Date= header or close the connection with ~"connection"~ as expected. Other symbols, such as ~date~ or undeclared custom headers, are an error and send =500 Internal Server Error=.
 *** Framing headers in responses are rejected
 Responses with a =Content-Length= or =Transfer-Encoding= header from the request handler now send =500 Internal Server Error=, because they would duplicate or contradict the headers that the server derives from the body.
+*** Unsupported body types are rejected
+A response ~:body~ that is neither ~nil~, a string nor a function, such as a list or an undefined function symbol, is now an error and sends =500 Internal Server Error= instead of an empty body.
 *** ~:unknown-headers~ is now ~:unknown-header-function~
 The ~:unknown-headers~ parameter of ~http-server-start~ was renamed to ~:unknown-header-function~ to bring it in line with common Emacs Lisp coding conventions.
 *** ~http-server-ws-on-upgrade~ is now ~http-server-ws-upgrade-handler~
