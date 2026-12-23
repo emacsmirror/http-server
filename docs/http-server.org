@@ -19,18 +19,18 @@ You should have received a copy of the GNU General Public License along with htt
 
 http-server speaks HTTP for you. It is a building block for other packages that want to offer an HTTP server inside of Emacs to communicate with the user or external programs. http-server's minimal design makes no assumptions on what that package will do with the server. It gets out of your way and grants you full control and responsibility over any aspect of the server that is not directly tied to the HTTP protocol itself.
 
-It is designed to stand out in a several ways:
-1. http-server is a library to be used by other Elisp code that /handles network communication correctly and gracefully/. Many things can go wrong on the network and http-server also handles the unhappy paths for you such as unexpected bytes or dropped connections. On the happy path, it implements all relevant parts of HTTP such as chunked encoding (todo add more examples). Don't worry how something is encoded on the network, just handle requests.
+It is designed to stand out in several ways:
+1. http-server is a library to be used by other Elisp code that /handles network communication correctly and gracefully/. Many things can go wrong on the network and http-server also handles the unhappy paths for you such as unexpected bytes or dropped connections. On the happy path, it implements all relevant parts of HTTP such as persistent connections, pipelined requests and chunked encoding. Don't worry how something is encoded on the network, just handle requests.
 2. http-server /grants full power to the request handler/. You can write asynchronous request handlers, stream responses, accept any type of request body, and react to dropped connections. If there is something you want to do and it does not conflict with the HTTP standard, http-server won't stand in your way.
 3. http-server has /great logging/. Each server gets its own log buffer where you can inspect network traffic at five log levels down to individual request bodies.
-4. http-server has /no commands, customization options or global state/. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
+4. http-server has /no commands or customization options/ and its /servers are fully isolated/. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
 
 Conceptually, http-server is similar to Rust's [[https://hyper.rs/][hyper]] or Node.js' [[https://nodejs.org/api/http.html#http][HTTP module]]. To be more precise, http-server
 - manages the server socket and client connections,
 - parses HTTP requests and converts them into plist structures,
 - sends plist-structured responses,
 - deals with errors during parsing, handling and sending responses,
-- has no global state
+- keeps the state of each server separate, so that servers never interfere with each other
 - and offers introspection through logging at configurable log levels.
 However, http-server is also defined by what it does not do. It does not decode the request body. Instead, it gives you the unibyte string as it arrived in the request. Similarly, it passes on the path and query as raw, percent-encoded strings. Decoding any of these by default would require context knowledge or assumptions which are not part of the HTTP specification and would thus break with http-server's goal of conferring full control and responsibility to the user.
 

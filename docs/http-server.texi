@@ -82,16 +82,16 @@ Examples
 
 http-server speaks HTTP for you. It is a building block for other packages that want to offer an HTTP server inside of Emacs to communicate with the user or external programs. http-server's minimal design makes no assumptions on what that package will do with the server. It gets out of your way and grants you full control and responsibility over any aspect of the server that is not directly tied to the HTTP protocol itself.
 
-It is designed to stand out in a several ways:
+It is designed to stand out in several ways:
 @enumerate
 @item
-http-server is a library to be used by other Elisp code that @emph{handles network communication correctly and gracefully}. Many things can go wrong on the network and http-server also handles the unhappy paths for you such as unexpected bytes or dropped connections. On the happy path@comma{} it implements all relevant parts of HTTP such as chunked encoding (todo add more examples). Don't worry how something is encoded on the network@comma{} just handle requests.
+http-server is a library to be used by other Elisp code that @emph{handles network communication correctly and gracefully}. Many things can go wrong on the network and http-server also handles the unhappy paths for you such as unexpected bytes or dropped connections. On the happy path@comma{} it implements all relevant parts of HTTP such as persistent connections@comma{} pipelined requests and chunked encoding. Don't worry how something is encoded on the network@comma{} just handle requests.
 @item
 http-server @emph{grants full power to the request handler}. You can write asynchronous request handlers@comma{} stream responses@comma{} accept any type of request body@comma{} and react to dropped connections. If there is something you want to do and it does not conflict with the HTTP standard@comma{} http-server won't stand in your way.
 @item
 http-server has @emph{great logging}. Each server gets its own log buffer where you can inspect network traffic at five log levels down to individual request bodies.
 @item
-http-server has @emph{no commands@comma{} customization options or global state}. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
+http-server has @emph{no commands or customization options} and its @emph{servers are fully isolated}. Multiple libraries can run an arbitrary number of HTTP servers in the same Emacs without worrying about stepping on each other's toes.
 @end enumerate
 
 Conceptually@comma{} http-server is similar to Rust's @uref{https://hyper.rs/, hyper} or Node.js' @uref{https://nodejs.org/api/http.html#http, HTTP module}. To be more precise@comma{} http-server
@@ -105,7 +105,7 @@ sends plist-structured responses@comma{}
 @item
 deals with errors during parsing@comma{} handling and sending responses@comma{}
 @item
-has no global state
+keeps the state of each server separate@comma{} so that servers never interfere with each other
 @item
 and offers introspection through logging at configurable log levels.
 @end itemize
