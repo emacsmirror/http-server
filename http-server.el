@@ -66,6 +66,9 @@
     (204 . "No Content")
     (205 . "Reset Content")
     (206 . "Partial Content")
+    (207 . "Multi-Status")
+    (208 . "Already Reported")
+    (226 . "IM Used")
     (300 . "Multiple Choices")
     (301 . "Moved Permanently")
     (302 . "Found")
@@ -94,14 +97,29 @@
     (417 . "Expectation Failed")
     (421 . "Misdirected Request")
     (422 . "Unprocessable Content")
+    (423 . "Locked")
+    (424 . "Failed Dependency")
+    (425 . "Too Early")
     (426 . "Upgrade Required")
+    (428 . "Precondition Required")
+    (429 . "Too Many Requests")
+    (431 . "Request Header Fields Too Large")
+    (451 . "Unavailable For Legal Reasons")
     (500 . "Internal Server Error")
     (501 . "Not Implemented")
     (502 . "Bad Gateway")
     (503 . "Service Unavailable")
     (504 . "Gateway Timeout")
-    (505 . "HTTP Version Not Supported"))
-  "Known HTTP status codes and reason phrases.")
+    (505 . "HTTP Version Not Supported")
+    (506 . "Variant Also Negotiates")
+    (507 . "Insufficient Storage")
+    (508 . "Loop Detected")
+    (511 . "Network Authentication Required"))
+  "Known HTTP status codes and reason phrases.
+
+The phrases follow RFC 9110 and, for codes defined elsewhere, the
+official registry at URL
+`https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml'.")
 
 (defconst http-server-headers
   '( A-IM Accept Accept-Additions Accept-CH Accept-Charset Accept-Datetime Accept-Encoding

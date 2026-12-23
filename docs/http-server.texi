@@ -384,7 +384,7 @@ An asynchronous request handler that delegates to an external process:
 @end lisp
 
 @defvar http-server-status-codes-and-phrases
-An alist of @code{(CODE . PHRASE)} with the known HTTP status codes as integers and their reason phrases as strings@comma{} such as @code{(404 . "Not Found")}. This is a constant. For other status codes@comma{} pass a full status line as @code{:status}.
+An alist of @code{(CODE . PHRASE)} with the known HTTP status codes as integers and their reason phrases as strings@comma{} such as @code{(404 . "Not Found")}. The phrases@comma{} and therefore the status symbols@comma{} follow RFC 9110 and@comma{} for codes defined elsewhere@comma{} the @uref{https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml, IANA registry}. For example@comma{} 413 is @code{Content-Too-Large} and not @code{Payload-Too-Large} as in older RFCs. This is a constant. For other status codes@comma{} pass a full status line as @code{:status}.
 @end defvar
 
 @node Client Disconnection

@@ -293,7 +293,7 @@ An asynchronous request handler that delegates to an external process:
 
 - Variable: http-server-status-codes-and-phrases ::
 
-  An alist of ~(CODE . PHRASE)~ with the known HTTP status codes as integers and their reason phrases as strings, such as ~(404 . "Not Found")~. This is a constant. For other status codes, pass a full status line as ~:status~.
+  An alist of ~(CODE . PHRASE)~ with the known HTTP status codes as integers and their reason phrases as strings, such as ~(404 . "Not Found")~. The phrases, and therefore the status symbols, follow RFC 9110 and, for codes defined elsewhere, the [[https://www.iana.org/assignments/http-status-codes/http-status-codes.xhtml][IANA registry]]. For example, 413 is ~Content-Too-Large~ and not ~Payload-Too-Large~ as in older RFCs. This is a constant. For other status codes, pass a full status line as ~:status~.
 
 * Client Disconnection
 #+cindex: client disconnection
