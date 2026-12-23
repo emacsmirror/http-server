@@ -114,6 +114,8 @@ To respond /asynchronously/, wrap the handler in ~http-server-request-handler~ w
                 :async t))
 #+end_src
 
+All handlers and callbacks, including those for WebSockets, run in whichever buffer happens to be current when they are called. If you need a buffer-local value such as ~default-directory~, store it in a lexical variable before starting the server, as in [[*Directory serving]].
+
 - Function: http-server-request-handler handler &key async ::
 
   Mark a request handler with properties and return it for use as ~:on-request~ in ~http-server-start~. By default, HANDLER is synchronous, which is the same as passing the function directly. If ASYNC is ~t~, HANDLER is asynchronous and receives ~send-response~ as its second argument, as described above.
@@ -254,7 +256,7 @@ A 204 No Content response with no body:
 
 An asynchronous request handler that delegates to an external process:
 
-#+begin_src emacs-lisp
+#+begin_src emacs-lisp :lexical t
   (http-server-start
    :port 8080
    :on-request
@@ -291,7 +293,7 @@ A typical pattern for long-running connections such as server-sent events:
 
 To notice a disconnect without sending, register an abort function with ~http-server-on-abort~. http-server calls it as soon as the connection closes if the response is not yet completely sent. This way, an asynchronous handler can stop work for a client that has gone away even before it responds:
 
-#+begin_src emacs-lisp
+#+begin_src emacs-lisp :lexical t
   (http-server-request-handler
    (lambda (request send-response)
      (let ((worker (make-process
@@ -395,59 +397,67 @@ The following examples showcase various functionalities of http-server and http-
 
 Serve the current directory and its files over HTTP.
 
-#+begin_src emacs-lisp
+#+begin_src emacs-lisp :lexical t
+  (require 'mailcap)
+  (require 'xml)
   (setq my-server
         (http-server-start
          :name "dir-server"
          :on-request
-         (lambda (request)
-           (let* ((path (plist-get request :path))
-                  (base (expand-file-name default-directory))
-                  ;; Signals `http-server-bad-request' on invalid UTF-8,
-                  ;; which the server answers with 400
-                  (segments (http-server-decode-path path))
-                  ;; Keep base as the first component, so that no
-                  ;; segment can make the file name absolute or remote
-                  (file (expand-file-name (apply #'file-name-concat base segments))))
-             (cond
-              ;; Prevent path traversal
-              ((not (file-in-directory-p file base))
-               (list :status 'Forbidden
-                     :headers '((Content-Type . "text/plain"))
-                     :body (encode-coding-string "Forbidden" 'utf-8)))
-              ;; Directory listing
-              ((file-directory-p file)
-               (let* ((entries (directory-files file nil nil t))
-                      (html (concat
-                             "<html><body><h1>Index of " path "</h1><ul>"
-                             (mapconcat
-                              (lambda (entry)
-                                (let ((href (concat path
-                                                    (unless (string-suffix-p "/" path) "/")
-                                                    (url-hexify-string entry)
-                                                    (if (file-directory-p
-                                                         (expand-file-name entry file))
-                                                        "/" ""))))
-                                  (format "<li><a href=\"%s\">%s</a></li>" href entry)))
-                              entries "\n")
-                             "</ul></body></html>")))
-                 (list :status 'OK
-                       :headers '((Content-Type . "text/html; charset=utf-8"))
-                       :body (encode-coding-string html 'utf-8))))
-              ;; Serve file
-              ((file-regular-p file)
-               (let ((content (with-temp-buffer
-                                (set-buffer-multibyte nil)
-                                (insert-file-contents-literally file)
-                                (buffer-string)))
-                     (mime (mailcap-file-name-to-mime-type file)))
-                 (list :status 'OK
-                       :headers `((Content-Type . ,(or mime "application/octet-stream")))
-                       :body content)))
-              (t
-               (list :status 'Not-Found
-                     :headers '((Content-Type . "text/plain"))
-                     :body (encode-coding-string "Not Found" 'utf-8))))))))
+         ;; Evaluate `default-directory' only once, because the handler
+         ;; runs in an arbitrary buffer
+         (let ((base (expand-file-name default-directory)))
+           (lambda (request)
+             (let* ((path (plist-get request :path))
+                    ;; Signals `http-server-bad-request' on invalid UTF-8,
+                    ;; which the server answers with 400
+                    (segments (http-server-decode-path path))
+                    ;; Keep base as the first component, so that no
+                    ;; segment can make the file name absolute or remote
+                    (file (expand-file-name (apply #'file-name-concat base segments))))
+               (cond
+                ;; Prevent path traversal
+                ((not (file-in-directory-p file base))
+                 (list :status 'Forbidden
+                       :headers '((Content-Type . "text/plain"))
+                       :body (encode-coding-string "Forbidden" 'utf-8)))
+                ;; Directory listing
+                ((file-directory-p file)
+                 (let* ((entries (directory-files file nil nil t))
+                        (html (concat
+                               "<html><body><h1>Index of "
+                               (xml-escape-string path t)
+                               "</h1><ul>"
+                               (mapconcat
+                                (lambda (entry)
+                                  (let ((href (concat path
+                                                      (unless (string-suffix-p "/" path) "/")
+                                                      (url-hexify-string entry)
+                                                      (if (file-directory-p
+                                                           (expand-file-name entry file))
+                                                          "/" ""))))
+                                    (format "<li><a href=\"%s\">%s</a></li>"
+                                            (xml-escape-string href t)
+                                            (xml-escape-string entry t))))
+                                entries "\n")
+                               "</ul></body></html>")))
+                   (list :status 'OK
+                         :headers '((Content-Type . "text/html; charset=utf-8"))
+                         :body (encode-coding-string html 'utf-8))))
+                ;; Serve file
+                ((file-regular-p file)
+                 (let ((content (with-temp-buffer
+                                  (set-buffer-multibyte nil)
+                                  (insert-file-contents-literally file)
+                                  (buffer-string)))
+                       (mime (mailcap-file-name-to-mime-type file)))
+                   (list :status 'OK
+                         :headers `((Content-Type . ,(or mime "application/octet-stream")))
+                         :body content)))
+                (t
+                 (list :status 'Not-Found
+                       :headers '((Content-Type . "text/plain"))
+                       :body (encode-coding-string "Not Found" 'utf-8)))))))))
   (browse-url (http-server-url my-server))
 #+end_src
 
@@ -462,6 +472,7 @@ Stop it with:
 A form that sends post requests to execute commands and display their outputs.
 
 #+begin_src emacs-lisp
+  (require 'xml)
   (setq my-server
         (http-server-start
          :name "shell-server"

@@ -30,59 +30,67 @@ Serve the current directory and its files over HTTP.
 #+caption: Demo for the directory server
 [[./images/dir-server.webp]]
 
-#+begin_src emacs-lisp
+#+begin_src emacs-lisp :lexical t
+  (require 'mailcap)
+  (require 'xml)
   (setq my-server
         (http-server-start
          :name "dir-server"
          :on-request
-         (lambda (request)
-           (let* ((path (plist-get request :path))
-                  (base (expand-file-name default-directory))
-                  ;; Signals `http-server-bad-request' on invalid UTF-8,
-                  ;; which the server answers with 400
-                  (segments (http-server-decode-path path))
-                  ;; Keep base as the first component, so that no
-                  ;; segment can make the file name absolute or remote
-                  (file (expand-file-name (apply #'file-name-concat base segments))))
-             (cond
-              ;; Prevent path traversal
-              ((not (file-in-directory-p file base))
-               (list :status 'Forbidden
-                     :headers '((Content-Type . "text/plain"))
-                     :body (encode-coding-string "Forbidden" 'utf-8)))
-              ;; Directory listing
-              ((file-directory-p file)
-               (let* ((entries (directory-files file nil nil t))
-                      (html (concat
-                             "<html><body><h1>Index of " path "</h1><ul>"
-                             (mapconcat
-                              (lambda (entry)
-                                (let ((href (concat path
-                                                    (unless (string-suffix-p "/" path) "/")
-                                                    (url-hexify-string entry)
-                                                    (if (file-directory-p
-                                                         (expand-file-name entry file))
-                                                        "/" ""))))
-                                  (format "<li><a href=\"%s\">%s</a></li>" href entry)))
-                              entries "\n")
-                             "</ul></body></html>")))
-                 (list :status 'OK
-                       :headers '((Content-Type . "text/html; charset=utf-8"))
-                       :body (encode-coding-string html 'utf-8))))
-              ;; Serve file
-              ((file-regular-p file)
-               (let ((content (with-temp-buffer
-                                (set-buffer-multibyte nil)
-                                (insert-file-contents-literally file)
-                                (buffer-string)))
-                     (mime (mailcap-file-name-to-mime-type file)))
-                 (list :status 'OK
-                       :headers `((Content-Type . ,(or mime "application/octet-stream")))
-                       :body content)))
-              (t
-               (list :status 'Not-Found
-                     :headers '((Content-Type . "text/plain"))
-                     :body (encode-coding-string "Not Found" 'utf-8))))))))
+         ;; Evaluate `default-directory' only once, because the handler
+         ;; runs in an arbitrary buffer
+         (let ((base (expand-file-name default-directory)))
+           (lambda (request)
+             (let* ((path (plist-get request :path))
+                    ;; Signals `http-server-bad-request' on invalid UTF-8,
+                    ;; which the server answers with 400
+                    (segments (http-server-decode-path path))
+                    ;; Keep base as the first component, so that no
+                    ;; segment can make the file name absolute or remote
+                    (file (expand-file-name (apply #'file-name-concat base segments))))
+               (cond
+                ;; Prevent path traversal
+                ((not (file-in-directory-p file base))
+                 (list :status 'Forbidden
+                       :headers '((Content-Type . "text/plain"))
+                       :body (encode-coding-string "Forbidden" 'utf-8)))
+                ;; Directory listing
+                ((file-directory-p file)
+                 (let* ((entries (directory-files file nil nil t))
+                        (html (concat
+                               "<html><body><h1>Index of "
+                               (xml-escape-string path t)
+                               "</h1><ul>"
+                               (mapconcat
+                                (lambda (entry)
+                                  (let ((href (concat path
+                                                      (unless (string-suffix-p "/" path) "/")
+                                                      (url-hexify-string entry)
+                                                      (if (file-directory-p
+                                                           (expand-file-name entry file))
+                                                          "/" ""))))
+                                    (format "<li><a href=\"%s\">%s</a></li>"
+                                            (xml-escape-string href t)
+                                            (xml-escape-string entry t))))
+                                entries "\n")
+                               "</ul></body></html>")))
+                   (list :status 'OK
+                         :headers '((Content-Type . "text/html; charset=utf-8"))
+                         :body (encode-coding-string html 'utf-8))))
+                ;; Serve file
+                ((file-regular-p file)
+                 (let ((content (with-temp-buffer
+                                  (set-buffer-multibyte nil)
+                                  (insert-file-contents-literally file)
+                                  (buffer-string)))
+                       (mime (mailcap-file-name-to-mime-type file)))
+                   (list :status 'OK
+                         :headers `((Content-Type . ,(or mime "application/octet-stream")))
+                         :body content)))
+                (t
+                 (list :status 'Not-Found
+                       :headers '((Content-Type . "text/plain"))
+                       :body (encode-coding-string "Not Found" 'utf-8)))))))))
   (switch-to-buffer (http-server-log-buffer my-server))
   (browse-url (http-server-url my-server))
 #+end_src
@@ -95,6 +103,7 @@ A form that sends post requests to execute commands and display their outputs.
 [[./images/shell.webp]]
 
 #+begin_src emacs-lisp
+  (require 'xml)
   (setq my-server
         (http-server-start
          :name "shell-server"
