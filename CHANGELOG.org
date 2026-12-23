@@ -78,6 +78,8 @@ Text messages and close reasons with invalid UTF-8 now fail the connection with 
 Responses with these status codes and no body, such as =101 Switching Protocols= for WebSocket upgrades, no longer carry a =Content-Length: 0= header. A non-nil body for these status codes is now an error and sends =500 Internal Server Error= to the client.
 *** Various corner cases when closing WebSockets
 If the client disconnects instead of answering ~http-server-ws-close~, ~:on-close~ is now called with 1006 instead of not at all. A close frame without a code is echoed without a code instead of with the reserved code 1005, and close frames with reserved or unassigned codes fail the connection with 1002. A reason longer than 123 bytes in ~http-server-ws-close~ no longer leaves the connection half-closed.
+*** Messages, pings and pongs arriving after ~http-server-ws-close~
+Messages, pings and pongs that arrive between ~http-server-ws-close~ and the client's close frame no longer call ~:on-message~, ~:on-ping~ and ~:on-pong~. Previously, a callback sending a reply failed the connection, so that ~:on-close~ was called with 1011 instead of the client's code.
 *** WebSocket close after protocol errors
 When http-server-ws fails a connection because of a protocol error, ~:on-close~ is now called only once with the actual close code, for example 1002, instead of a second time with 1006.
 *** Errors of ~http-server-ws-send~ and ~http-server-ws-ping~ after ~http-server-ws-close~

@@ -257,7 +257,10 @@ generalized variable."
 ;;
 ;; - open: Messages flow in both directions.
 ;; - closing: The server has sent a close frame with
-;;   `http-server-ws-close' and waits for the client's close frame.
+;;   `http-server-ws-close' and waits for the client's close frame,
+;;   dropping any messages that arrive before it.  Pings are still
+;;   answered, but :on-message, :on-ping and :on-pong are no longer
+;;   called.
 ;; - closed: The WebSocket connection has ended and nothing is
 ;;   processed anymore.  `http-server-ws--finish' enters this state
 ;;   first and only then sends the final close frame, calls :on-close
@@ -489,7 +492,10 @@ Server frames are NOT masked per RFC 6455 §5.1."
              (delete-region (point-min) (point)))
            (pcase opcode
              ((or #x0 #x1 #x2)
-              (http-server-ws--handle-data-frame proc frame))
+              ;; Drop messages that cross the server's close frame,
+              ;; because handlers cannot reply to them anymore.
+              (when (eq (http-server-ws--get proc :state) 'open)
+                (http-server-ws--handle-data-frame proc frame)))
              (#x8 (http-server-ws--handle-close-frame proc frame))
              (#x9 (http-server-ws--handle-ping proc frame))
              (#xA (http-server-ws--handle-pong proc frame)))))))))
@@ -581,12 +587,14 @@ and fail the connection otherwise."
     ;; Ignore if the client or the server has closed the connection
     (ignore-error http-server-error
       (http-server--process-send-string proc (http-server-ws--build-frame #xA payload)))
-    (when on-ping
+    ;; Don't deliver pings when the socket is closing
+    (when (and on-ping (eq (http-server-ws--get proc :state) 'open))
       (funcall on-ping proc payload))))
 
 (defun http-server-ws--handle-pong (proc frame)
-  "Handle a pong FRAME on PROC by calling :on-pong."
-  (when-let* ((on-pong (http-server-ws--get proc :on-pong)))
+  "Handle a pong FRAME on PROC by calling :on-pong unless PROC is closing."
+  (when-let* (((eq (http-server-ws--get proc :state) 'open))
+              (on-pong (http-server-ws--get proc :on-pong)))
     (funcall on-pong proc (plist-get frame :payload))))
 
 ;;; §7: Closing the Connection
@@ -740,7 +748,8 @@ the server has closed it, for example because of `http-server-stop', and
 CODE defaults to 1000 (normal closure).  REASON is an optional human-
 readable string of at most 123 bytes in UTF-8.  After sending the close
 frame the connection waits for the client's echoed close before the TCP
-connection is closed."
+connection is closed.  Messages, pings and pongs that arrive in the
+meantime do not call :on-message, :on-ping and :on-pong anymore."
   (when (eq (http-server-ws--get conn :state) 'open)
     ;; Build the frame first, so that an overlong REASON signals an
     ;; error before the state changes

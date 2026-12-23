@@ -518,7 +518,7 @@ Send a Ping frame on CONN@. PAYLOAD is an optional string of at most 125 bytes. 
 @end defun
 
 @defun http-server-ws-close conn &optional code reason
-Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
+Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. Messages@comma{} pings and pongs that arrive in the meantime do not call @code{:on-message}@comma{} @code{:on-ping} and @code{:on-pong} anymore. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
 @end defun
 
 @code{http-server-ws-send} and @code{http-server-ws-ping} signal @code{http-server-client-disconnected} if the client has disconnected@comma{} for example due to a timeout@comma{} or the connection was closed because of an error. See @ref{Client Disconnection}. If the server has closed the connection@comma{} for example because of @code{http-server-stop}@comma{} they signal @code{http-server-error} instead.

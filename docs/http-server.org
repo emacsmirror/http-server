@@ -408,7 +408,7 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-close conn &optional code reason ::
 
-  Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
+  Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. Messages, pings and pongs that arrive in the meantime do not call ~:on-message~, ~:on-ping~ and ~:on-pong~ anymore. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
 
 ~http-server-ws-send~ and ~http-server-ws-ping~ signal ~http-server-client-disconnected~ if the client has disconnected, for example due to a timeout, or the connection was closed because of an error. See [[*Client Disconnection]]. If the server has closed the connection, for example because of ~http-server-stop~, they signal ~http-server-error~ instead.
 

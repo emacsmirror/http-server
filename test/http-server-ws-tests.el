@@ -946,6 +946,50 @@ rejected request reaches the handler or gets a status other than 403."
           (should-error (http-server-ws-ping server-conn)
                         :type 'http-server-ws-error))))))
 
+(ert-deftest http-server-ws-drops-messages-after-server-close ()
+  "Messages arriving after `http-server-ws-close' are dropped until the close frame."
+  (hst-with-recording-ws-server server events
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (hst-wait-for (hst-ws-events events 'open))
+      ;; The close interrupts a fragmented message
+      (process-send-string conn (concat (hst-ws-client-frame #x1 "before")
+                                        (hst-ws-client-frame #x1 "frag" :fin nil)))
+      (hst-wait-for (hst-ws-events events 'message))
+      (http-server-ws-close (caar (hst-ws-events events 'open)) 1001 "going away")
+      (process-send-string conn (concat (hst-ws-client-frame #x0 "ment")
+                                        (hst-ws-client-frame #x2 "after")
+                                        (hst-ws-client-frame #x8 (unibyte-string #x03 #xe8))))
+      (hst-ws-await-closed conn)
+      (should (equal (hst-ws-events events 'message) '((text "before"))))
+      (should (equal (hst-ws-events events 'close) '((1000 "")))))))
+
+(ert-deftest http-server-ws-ignores-pings-and-pongs-after-server-close ()
+  "After `http-server-ws-close', pings are answered without calling callbacks."
+  (let (server-conn calls)
+    (hst-with-server server
+        (hst-start
+         :on-upgrade (http-server-ws-upgrade-handler
+                      (lambda (_req)
+                        (list :on-message #'ignore
+                              :on-open (lambda (conn) (setq server-conn conn))
+                              :on-ping (lambda (_conn payload) (push (list 'ping payload) calls))
+                              :on-pong (lambda (_conn payload) (push (list 'pong payload) calls))
+                              :on-close (lambda (_conn code _reason)
+                                          (push (list 'close code) calls))))))
+      (hst-with-raw-connection conn server
+        (hst-ws-raw-upgrade conn)
+        (hst-wait-for server-conn)
+        (http-server-ws-close server-conn 1001)
+        (process-send-string conn (concat (hst-ws-client-frame #x9 "a")
+                                          (hst-ws-client-frame #xA "b")
+                                          (hst-ws-client-frame #x8 (unibyte-string #x03 #xe8))))
+        (hst-ws-await-closed conn)
+        ;; Close frame followed by the pong
+        (should (string-prefix-p (unibyte-string #x88 2 #x03 #xe9 #x8a 1 ?a)
+                                 (hst-raw-received conn 0)))
+        (should (equal calls '((close 1000))))))))
+
 (ert-deftest http-server-ws-send-after-connection-loss ()
   "Sending after losing the connection signals `http-server-client-disconnected'."
   (dolist (lose-connection
