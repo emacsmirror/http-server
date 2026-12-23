@@ -151,7 +151,7 @@ ALLOWED-HOSTS is a list of additional case-insensitive DNS names to accept reque
 
 ON-REQUEST is the HTTP request handler function. See @ref{Request Handlers}@comma{} @ref{Requests} and @ref{Responses}.
 
-ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take it over. Instead of calling SEND-RESPONSE@comma{} the handler can return the symbol @code{decline}@comma{} for example if it does not support the requested protocol. Then ON-REQUEST handles the request as if it had no @samp{Upgrade} header. Any other return value is ignored. Use @code{http-server-ws-upgrade-handler} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
+ON-UPGRADE@comma{} if set@comma{} is called as @code{(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)} whenever a request contains an @samp{Upgrade} header. SEND-RESPONSE is a function the handler must call exactly once@comma{} either immediately or at any later time@comma{} to send a response; calling it with status @code{101} (@code{Switching-Protocols}) keeps the connection open so the handler can take over CONNECTION once SEND-RESPONSE returns. Instead of calling SEND-RESPONSE@comma{} the handler can return the symbol @code{decline}@comma{} for example if it does not support the requested protocol. Then ON-REQUEST handles the request as if it had no @samp{Upgrade} header. Any other return value is ignored. Use @code{http-server-ws-upgrade-handler} from @samp{http-server-ws.el} to create a WebSocket upgrade handler. See @ref{WebSockets}.
 
 LOG-BUFFER controls where log messages go. If not given@comma{} a buffer named @samp{*NAME*} is created automatically. Set LOG-BUFFER to @code{nil} explicitly to disable logging. See @ref{Logging}.
 
@@ -463,7 +463,7 @@ Here is a complete echo server example:
 @end lisp
 
 @defun http-server-ws-upgrade-handler on-websocket &key async allowed-origins
-Return an upgrade handler for use as @code{:on-upgrade} in @code{http-server-start}. The returned handler is a function of three arguments @code{(PROC REQUEST SEND-RESPONSE)} as required by @code{:on-upgrade}. It validates the WebSocket request and@comma{} if valid@comma{} calls ON-WEBSOCKET with the request. Requests that do not ask for an upgrade to WebSocket@comma{} but instead to HTTP/2@comma{} for example@comma{} are declined@comma{} so @code{:on-request} handles them.
+Return an upgrade handler for use as @code{:on-upgrade} in @code{http-server-start}. The returned handler is a function of three arguments @code{(CONNECTION REQUEST SEND-RESPONSE)} as required by @code{:on-upgrade}. It validates the WebSocket request and@comma{} if valid@comma{} calls ON-WEBSOCKET with the request. Requests that do not ask for an upgrade to WebSocket@comma{} but instead to HTTP/2@comma{} for example@comma{} are declined@comma{} so @code{:on-request} handles them.
 
 ON-WEBSOCKET is synchronous by default@comma{} so it is called with the request and must return its result. If ASYNC is @code{t}@comma{} it receives a continuation RESPOND as its second argument and must @code{(funcall RESPOND RESULT)} exactly once@comma{} like an asynchronous request handler (see @ref{Request Handlers}).
 

@@ -73,7 +73,7 @@ Stop it with:
 
   ON-REQUEST is the HTTP request handler function. See [[*Request Handlers]], [[*Requests]] and [[*Responses]].
 
-  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take it over. Instead of calling SEND-RESPONSE, the handler can return the symbol ~decline~, for example if it does not support the requested protocol. Then ON-REQUEST handles the request as if it had no =Upgrade= header. Any other return value is ignored. Use ~http-server-ws-upgrade-handler~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
+  ON-UPGRADE, if set, is called as ~(funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE)~ whenever a request contains an =Upgrade= header. SEND-RESPONSE is a function the handler must call exactly once, either immediately or at any later time, to send a response; calling it with status ~101~ (~Switching-Protocols~) keeps the connection open so the handler can take over CONNECTION once SEND-RESPONSE returns. Instead of calling SEND-RESPONSE, the handler can return the symbol ~decline~, for example if it does not support the requested protocol. Then ON-REQUEST handles the request as if it had no =Upgrade= header. Any other return value is ignored. Use ~http-server-ws-upgrade-handler~ from =http-server-ws.el= to create a WebSocket upgrade handler. See [[*WebSockets]].
 
   LOG-BUFFER controls where log messages go. If not given, a buffer named =*NAME*= is created automatically. Set LOG-BUFFER to ~nil~ explicitly to disable logging. See [[*Logging]].
 
@@ -367,7 +367,7 @@ Here is a complete echo server example:
 
 - Function: http-server-ws-upgrade-handler on-websocket &key async allowed-origins ::
 
-  Return an upgrade handler for use as ~:on-upgrade~ in ~http-server-start~. The returned handler is a function of three arguments ~(PROC REQUEST SEND-RESPONSE)~ as required by ~:on-upgrade~. It validates the WebSocket request and, if valid, calls ON-WEBSOCKET with the request. Requests that do not ask for an upgrade to WebSocket, but instead to HTTP/2, for example, are declined, so ~:on-request~ handles them.
+  Return an upgrade handler for use as ~:on-upgrade~ in ~http-server-start~. The returned handler is a function of three arguments ~(CONNECTION REQUEST SEND-RESPONSE)~ as required by ~:on-upgrade~. It validates the WebSocket request and, if valid, calls ON-WEBSOCKET with the request. Requests that do not ask for an upgrade to WebSocket, but instead to HTTP/2, for example, are declined, so ~:on-request~ handles them.
 
   ON-WEBSOCKET is synchronous by default, so it is called with the request and must return its result. If ASYNC is ~t~, it receives a continuation RESPOND as its second argument and must ~(funcall RESPOND RESULT)~ exactly once, like an asynchronous request handler (see [[*Request Handlers]]).
 

@@ -435,12 +435,15 @@ as (funcall ON-UPGRADE CONNECTION REQUEST SEND-RESPONSE) if present.
 REQUEST is the request plist and SEND-RESPONSE is a function that sends
 a response to CONNECTION.  If the response has status
 101 (Switching-Protocols), the connection stays open after sending the
-response and ON-UPGRADE is expected to assume control of the connection.
-Instead of calling SEND-RESPONSE, ON-UPGRADE can return the symbol
-`decline', for example if it does not support the requested protocol.
-Then the request is handled by ON-REQUEST as if it had no Upgrade
-header.  Any other return value is ignored.  CONNECTION is the network
-connection to the client, see info node `(elisp)Network'.  Use
+response and ON-UPGRADE is expected to assume control of the connection
+once SEND-RESPONSE returns.  This is why ON-UPGRADE, unlike ON-REQUEST,
+always receives CONNECTION explicitly.  It must call SEND-RESPONSE
+exactly once, either immediately or at any later time.  Instead of
+calling SEND-RESPONSE, ON-UPGRADE can return the symbol `decline', for
+example if it does not support the requested protocol.  Then the request
+is handled by ON-REQUEST as if it had no Upgrade header.  Any other
+return value is ignored.  CONNECTION is the network connection to the
+client, see info node `(elisp)Network'.  Use
 `http-server-ws-upgrade-handler' from http-server-ws.el to create a
 WebSocket upgrade handler.
 

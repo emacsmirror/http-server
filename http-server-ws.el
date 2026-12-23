@@ -60,11 +60,12 @@
 (cl-defun http-server-ws-upgrade-handler (on-websocket &key async allowed-origins)
   "Return an upgrade handler for use as :on-upgrade in `http-server-start'.
 
-The returned handler is a function of three arguments (PROC REQUEST
-SEND-RESPONSE) as required by the :on-upgrade calling convention.  It
-validates the WebSocket handshake and, if valid, calls ON-WEBSOCKET.
-Requests that do not ask for an upgrade to WebSocket, but, for example,
-for HTTP/2 instead, are declined, so :on-request handles them.
+The returned handler is a function of three arguments (CONNECTION
+REQUEST SEND-RESPONSE) as required by the :on-upgrade calling
+convention.  It validates the WebSocket handshake and, if valid, calls
+ON-WEBSOCKET.  Requests that do not ask for an upgrade to WebSocket,
+but, for example, for HTTP/2 instead, are declined, so :on-request
+handles them.
 
 ALLOWED-ORIGINS is a list of additional origins such as
 \"https://example.com\" whose web pages may connect.  Otherwise, pages
