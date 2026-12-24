@@ -492,7 +492,8 @@ where NAME is the raw header name string.  It must return nil to drop
 the header or a symbol or string to use as the header name.  The default
 is #\\='ignore, which drops all unknown headers.  Use #\\='identity to
 keep them as strings or #\\='downcase to keep them as lowercase strings
-for lookups with `assoc'."
+for lookups with `assoc'.  If it signals an error, the server responds
+as for errors in ON-REQUEST and closes the connection."
   (cl-check-type name string)
   (cl-check-type host (or string (member nil local)))
   (cl-check-type port (or string (member t) (integer 0 65535)))
@@ -827,7 +828,9 @@ invalid state."
 (defun http-server--handle-error (proc request-id err)
   "Handle error ERR while processing request REQUEST-ID on PROC.
 
-REQUEST-ID is nil if the error occurred before the request got an ID.
+REQUEST-ID is nil if the error occurred before the request got an ID,
+for example in the :unknown-header-function.  Then respond as for an
+invalid request, i.e. close PROC after the error response.
 
 Log ERR and abort the response unless it is already complete.  In that
 case, the connection is in a valid state and might be handling the next
@@ -854,7 +857,9 @@ request.  If the client has disconnected, only close PROC."
                             (http-server--log-fill (error-message-string err)))))
             (debug (concat "Backtrace:\n"
                            (http-server--log-backtrace 'http-server--handle-error)))))
-        (unless (and request-id (http-server--response-complete-p proc request-id))
+        (unless request-id
+          (setq request-id (http-server--begin-response proc nil t)))
+        (unless (http-server--response-complete-p proc request-id)
           (http-server--abort-response
            proc (if bad-request 'Bad-Request 'Internal-Server-Error)))))))
 

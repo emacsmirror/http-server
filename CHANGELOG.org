@@ -60,6 +60,8 @@ http-server now keeps its state on server and connection processes under the sin
 Empty list elements, such as in =chat,,superchat=, no longer result in empty strings in ~:protocols~ (RFC 9110 §5.6.1.2).
 *** Handler errors no longer interrupt Emacs
 Errors in request handlers and WebSocket callbacks are now only logged to the log buffer after the server has handled them. Previously, they also escaped the process filter, which showed "error in process filter" and paused Emacs or exited it in batch mode. Set ~debug-on-error~ to debug them or log level ~debug~ to log their backtraces.
+*** Respond after an error in ~:unknown-header-function~
+If ~:unknown-header-function~ signals an error, the client now gets an error response like for errors in request handlers, instead of a closed connection without a response.
 *** Multibyte bodies are sent as UTF-8
 A multibyte string as ~:body~ or SEND-CHUNK argument is now encoded as UTF-8 instead of signaling an error. Unibyte strings are still sent as-is.
 *** Multibyte binary messages and pings are sent as UTF-8

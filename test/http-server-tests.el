@@ -642,6 +642,19 @@ xyz\r
       (should (equal (assoc "X-Custom-Header" (plist-get request :headers))
                      '("X-Custom-Header" . "yes"))))))
 
+(ert-deftest http-server-responds-to-errors-in-unknown-header-function ()
+  "An error in :unknown-header-function gets an error response and closes."
+  (pcase-dolist (`(,error-symbol . ,status) '((error . 500) (http-server-bad-request . 400)))
+    (hst-with-server server (hst-start
+                             :on-request (lambda (_) '(:status OK))
+                             :unknown-header-function
+                             (lambda (_name) (signal error-symbol '("Oops"))))
+      (hst-with-raw-connection conn server
+        (should (= (hst-raw-status (hst-raw-response
+                                    conn (hst-raw-request "GET" "/" "X-Custom: 1")))
+                   status))
+        (should (hst-raw-closed-p conn))))))
+
 (ert-deftest http-server-sends-async-body ()
   (hst-with-server server (hst-start
                            :on-request
