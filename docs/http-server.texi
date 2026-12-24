@@ -501,7 +501,7 @@ Generally@comma{} WebSockets can signal the following errors:
 @table @asis
 @item Error: http-server-ws-error
 @vindex http-server-ws-error
-Signaled for incorrect use of the WebSocket functions@comma{} for example an invalid close code@comma{} a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+Signaled for incorrect use of the WebSocket functions@comma{} for example an invalid close code@comma{} a ping payload or close reason that is too long@comma{} a @code{:protocol} that the client did not offer or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
 @end table
 
 @menu

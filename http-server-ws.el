@@ -120,7 +120,8 @@ frame arrives, for example in response to `http-server-ws-ping'.
 :protocol STRING -- The selected subprotocol.  If non-nil, sent in the
 Sec-WebSocket-Protocol response header.  Must be one of the values in
 the :protocols list on REQUEST or nil to decline subprotocol
-negotiation."
+negotiation.  Any other value signals `http-server-ws-error' and sends
+500 Internal Server Error."
   (cl-check-type async boolean)
   (unless (http-server--accepts-args-p on-websocket (if async 2 1))
     (signal 'http-server-ws-error
@@ -152,6 +153,26 @@ ALLOWED-ORIGINS is as in `http-server-ws-upgrade-handler'."
         (member-ignore-case origin `(,(concat "http://" host)
                                      ,(concat "https://" host)
                                      ,@allowed-origins)))))
+
+(defun http-server-ws--check-protocol (proc request protocol)
+  "Return PROTOCOL if it is nil or REQUEST on PROC offers it.
+
+Otherwise, abort the response to REQUEST and signal
+`http-server-ws-error', because the client would have to fail the
+connection (RFC 6455 §4.1)."
+  (if (or (null protocol) (member protocol (plist-get request :protocols)))
+      protocol
+    ;; Asynchronous handlers run outside of the error handler in
+    ;; `http-server--process-request'.  Leave the connection alone if a
+    ;; handler responds again after the upgrade.
+    (handler-bind
+        ((error (lambda (err)
+                  (when (and (eql (plist-get request :id) (http-server--get proc :request-id))
+                             (eq (http-server--get proc :state) 'awaiting-response))
+                    (http-server--handle-error proc (plist-get request :id) err)))))
+      (signal 'http-server-ws-error
+              (list (format "Client did not offer subprotocol %S, only %S"
+                            protocol (plist-get request :protocols)))))))
 
 (defun http-server-ws--handle-upgrade
     (proc request on-websocket send-response allowed-origins)
@@ -207,7 +228,9 @@ Return `decline' if REQUEST does not ask for WebSocket, otherwise nil."
              (respond
               (lambda (result)
                 (if (plist-get result :on-message)
-                    (let* ((chosen-protocol (plist-get result :protocol))
+                    (let* ((chosen-protocol
+                            (http-server-ws--check-protocol
+                             proc augmented-request (plist-get result :protocol)))
                            (response-headers
                             `((Upgrade . "websocket")
                               (Connection . "Upgrade")

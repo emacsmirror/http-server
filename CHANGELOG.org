@@ -84,6 +84,8 @@ Messages, pings and pongs that arrive between ~http-server-ws-close~ and the cli
 When http-server-ws fails a connection because of a protocol error, ~:on-close~ is now called only once with the actual close code, for example 1002, instead of a second time with 1006.
 *** Invalid close codes in ~http-server-ws-close~
 Codes that must not be sent in a close frame, such as 1005, 1006 or 70000, now signal ~http-server-ws-error~ instead of sending an invalid frame.
+*** Stricter WebSocket handshake
+A ~:protocol~ that the client did not offer now signals ~http-server-ws-error~ and sends =500 Internal Server Error= instead of a handshake that the client has to reject.
 *** Sending on closed WebSocket connections
 ~http-server-ws-send~ and ~http-server-ws-ping~ no longer signal an error if the connection is closing or closed, for example because the client has disconnected. Instead, they discard the data like ~send()~ in browsers and return ~nil~. They return ~t~ if the data was sent.
 *** Killing the log buffer closes all connections

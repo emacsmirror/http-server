@@ -493,6 +493,33 @@ This simulates two frames arriving in quick succession."
         (should (= (hst-raw-status response) 426))
         (should (string-match-p "Sec-WebSocket-Version: 13" response))))))
 
+(ert-deftest http-server-ws-rejects-protocol-not-offered ()
+  "Selecting a subprotocol that the client did not offer is an error and sends 500."
+  (dolist (async '(nil t))
+    (let* ((signaled nil)
+           (result (list :on-message #'ignore :protocol "zzz"))
+           (respond-and-record
+            (lambda (respond)
+              (condition-case err
+                  (funcall respond result)
+                (http-server-ws-error (setq signaled err))))))
+      (hst-with-server server
+          (hst-start
+           :on-upgrade (http-server-ws-upgrade-handler
+                        (if async
+                            (lambda (_request respond)
+                              (run-at-time 0 nil respond-and-record respond))
+                          (lambda (_request) result))
+                        :async async))
+        (dolist (protocols '(nil ("chat, superchat")))
+          (setq signaled nil)
+          (hst-with-raw-connection conn server
+            (let ((response (hst-raw-response
+                             conn (hst-ws-make-upgrade-request :protocols protocols))))
+              (should (= (hst-raw-status response) 500))
+              (when async
+                (hst-wait-for signaled)))))))))
+
 (defun hst-ws-origin-accepted-p (origins origin &optional host)
   "Return non-nil if an upgrade from ORIGIN to HOST is accepted.
 
@@ -1040,6 +1067,23 @@ rejected request reaches the handler or gets a status other than 403."
         (http-server-ws-close server-conn 1000 (make-string 123 ?x))
         (hst-wait-for (length> (hst-raw-received conn 0) 0))
         (should (string-prefix-p (unibyte-string #x88 125) (hst-raw-received conn 0)))))))
+
+(ert-deftest http-server-ws-second-response-keeps-connection-open ()
+  "Responding again after the upgrade is an error, but leaves the WebSocket open."
+  (let (respond server-conn)
+    (hst-with-server server
+        (hst-start
+         :on-upgrade (http-server-ws-upgrade-handler
+                      (lambda (_request respond-function) (setq respond respond-function))
+                      :async t))
+      (hst-with-raw-connection conn server
+        (process-send-string conn (hst-ws-make-upgrade-request))
+        (hst-wait-for respond)
+        (funcall respond (list :on-message #'ignore
+                               :on-open (lambda (conn) (setq server-conn conn))))
+        (should-error (funcall respond (list :on-message #'ignore :protocol "zzz"))
+                      :type 'http-server-ws-error)
+        (should (http-server-ws-send server-conn 'text "x"))))))
 
 (ert-deftest http-server-ws-close-rejects-invalid-codes ()
   "Codes that must not be sent signal an error and leave the connection open."
