@@ -206,8 +206,11 @@ Return `decline' if REQUEST does not ask for WebSocket, otherwise nil."
       ;; RFC 6455 §4.2.1: version MUST be 13
       (when (not (equal version "13"))
         (funcall send-response
+                 ;; RFC 9110 §15.5.22: 426 MUST be sent with Upgrade
                  '( :status Upgrade-Required
-                    :headers ((Sec-WebSocket-Version . "13"))))
+                    :headers ((Upgrade . "websocket")
+                              (Connection . "Upgrade")
+                              (Sec-WebSocket-Version . "13"))))
         (throw 'http-server-ws--upgrade-done nil))
 
       ;; Sec-WebSocket-Key must be present

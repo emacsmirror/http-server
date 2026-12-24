@@ -491,7 +491,10 @@ This simulates two frames arriving in quick succession."
       (process-send-string conn (hst-ws-make-upgrade-request :version "8"))
       (let ((response (hst-raw-received conn 1)))
         (should (= (hst-raw-status response) 426))
-        (should (string-match-p "Sec-WebSocket-Version: 13" response))))))
+        (should (string-match-p "Sec-WebSocket-Version: 13" response))
+        ;; RFC 9110 §15.5.22: 426 must name the required protocol
+        (should (equal (hst-raw-header response "Upgrade") '("websocket")))
+        (should (equal (hst-raw-header response "Connection") '("Upgrade")))))))
 
 (ert-deftest http-server-ws-rejects-protocol-not-offered ()
   "Selecting a subprotocol that the client did not offer is an error and sends 500."
