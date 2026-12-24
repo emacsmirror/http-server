@@ -299,7 +299,7 @@ An asynchronous request handler that delegates to an external process:
 #+cindex: client disconnection
 #+cindex: http-server-client-disconnected
 
-When a client disconnects while the server is sending a response or streaming chunks, the send functions signal ~http-server-client-disconnected~, a child of ~http-server-error~. This applies to SEND-RESPONSE in asynchronous request handlers, SEND-CHUNK in streaming body functions and the WebSocket send functions.
+When a client disconnects while the server is sending a response or streaming chunks, the send functions signal ~http-server-client-disconnected~, a child of ~http-server-error~. This applies to SEND-RESPONSE in asynchronous request handlers and SEND-CHUNK in streaming body functions. The WebSocket functions return ~nil~ instead, see [[*Sending data]].
 
 Because TCP disconnection is asynchronous, there is an inherent race between any liveness check and the actual send. Even if the connection appears open, the client may disconnect before the data reaches the socket. Therefore, code that holds long-lived references to send functions should always handle ~http-server-client-disconnected~.
 
@@ -391,6 +391,13 @@ The supported properties and callbacks for WebSockets are
 
 - ~:on-pong (CONN PAYLOAD)~ :: Called when a Pong frame arrives, for example in response to a server-initiated ~http-server-ws-ping~. PAYLOAD is a unibyte string.
 
+Generally, WebSockets can signal the following errors:
+
+- Error: http-server-ws-error ::
+
+  #+vindex: http-server-ws-error
+  Signaled for incorrect use of the WebSocket functions, for example a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
+
 ** Sending data
 #+cindex: sending WebSocket messages
 #+cindex: ping, WebSocket
@@ -400,22 +407,15 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-send conn type message ::
 
-  Send MESSAGE over WebSocket connection CONN. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames, a unibyte MESSAGE is sent as-is, while a multibyte MESSAGE is encoded as UTF-8. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN. See below for the errors if the connection has closed otherwise.
+  Send MESSAGE over WebSocket connection CONN. TYPE is ~'text~ or ~'binary~. For text frames, MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames, a unibyte MESSAGE is sent as-is, while a multibyte MESSAGE is encoded as UTF-8. Returns ~nil~ and drops the message, if the connection is closing or closed. Returns ~t~ if the message was handed off to the network stack.
 
 - Function: http-server-ws-ping conn &optional payload ::
 
-  Send a Ping frame on CONN. PAYLOAD is an optional string of at most 125 bytes. A unibyte PAYLOAD is sent as-is, while a multibyte PAYLOAD is encoded as UTF-8. If ~:on-pong~ is set, it will be called when the client's Pong arrives. Signals ~http-server-ws-error~ if ~http-server-ws-close~ has already been called on CONN. See below for the errors if the connection has closed otherwise.
+  Send a Ping frame on CONN. PAYLOAD is an optional string of at most 125 bytes. A unibyte PAYLOAD is sent as-is, while a multibyte PAYLOAD is encoded as UTF-8. If ~:on-pong~ is set, it will be called when the client's Pong arrives. Returns ~nil~ and drops the ping, if the connection is closing or closed. Returns ~t~ if the ping was handed off to the network stack.
 
 - Function: http-server-ws-close conn &optional code reason ::
 
   Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. Messages, pings and pongs that arrive in the meantime do not call ~:on-message~, ~:on-ping~ and ~:on-pong~ anymore. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
-
-~http-server-ws-send~ and ~http-server-ws-ping~ signal ~http-server-client-disconnected~ if the client has disconnected, for example due to a timeout, or the connection was closed because of an error. See [[*Client Disconnection]]. If the server has closed the connection, for example because of ~http-server-stop~, they signal ~http-server-error~ instead.
-
-- Error: http-server-ws-error ::
-
-  #+vindex: http-server-ws-error
-  Signaled for incorrect use of the WebSocket functions: sending a message or ping after ~http-server-ws-close~, a ping payload or close reason that is too long, or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
 
 * Examples
 

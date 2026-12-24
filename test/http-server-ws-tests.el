@@ -940,11 +940,8 @@ rejected request reaches the handler or gets a status other than 403."
             (hst-wait-for (hst-ws-events events 'close))
             (accept-process-output nil 0.1)
             (should (equal (hst-ws-events events 'close) '((1006 "")))))
-          ;; Sending after `http-server-ws-close' is a bug in the caller
-          (should-error (http-server-ws-send server-conn 'text "x")
-                        :type 'http-server-ws-error)
-          (should-error (http-server-ws-ping server-conn)
-                        :type 'http-server-ws-error))))))
+          ;; Sending is still ignored after the connection has closed
+          (should-not (http-server-ws-send server-conn 'text "x")))))))
 
 (ert-deftest http-server-ws-drops-messages-after-server-close ()
   "Messages arriving after `http-server-ws-close' are dropped until the close frame."
@@ -981,6 +978,9 @@ rejected request reaches the handler or gets a status other than 403."
         (hst-ws-raw-upgrade conn)
         (hst-wait-for server-conn)
         (http-server-ws-close server-conn 1001)
+        ;; Ignored, so they must not show up in the received data below
+        (should-not (http-server-ws-send server-conn 'text "x"))
+        (should-not (http-server-ws-ping server-conn "x"))
         (process-send-string conn (concat (hst-ws-client-frame #x9 "a")
                                           (hst-ws-client-frame #xA "b")
                                           (hst-ws-client-frame #x8 (unibyte-string #x03 #xe8))))
@@ -990,35 +990,36 @@ rejected request reaches the handler or gets a status other than 403."
                                  (hst-raw-received conn 0)))
         (should (equal calls '((close 1000))))))))
 
-(ert-deftest http-server-ws-send-after-connection-loss ()
-  "Sending after losing the connection signals `http-server-client-disconnected'."
-  (dolist (lose-connection
-           (list #'delete-process
-                 ;; Unmasked frame: protocol error
-                 (lambda (conn) (process-send-string conn (unibyte-string #x81 #x01 ?x)))))
-    (hst-with-recording-ws-server server events
-      (hst-with-raw-connection conn server
-        (hst-ws-raw-upgrade conn)
-        (hst-wait-for (hst-ws-events events 'open))
-        (let ((server-conn (caar (hst-ws-events events 'open))))
-          (funcall lose-connection conn)
-          (hst-wait-for (hst-ws-events events 'close))
-          (should-error (http-server-ws-send server-conn 'text "x")
-                        :type 'http-server-client-disconnected)
-          (should-error (http-server-ws-ping server-conn)
-                        :type 'http-server-client-disconnected))))))
+(ert-deftest http-server-ws-send-detects-connection-loss ()
+  "Sending returns nil if the client has gone before the sentinel has run."
+  (hst-with-recording-ws-server server events
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (hst-wait-for (hst-ws-events events 'open))
+      (let ((server-conn (caar (hst-ws-events events 'open))))
+        (should (http-server-ws-send server-conn 'text "x"))
+        (should (http-server-ws-ping server-conn))
+        ;; Simulate the failure, because sending to a disconnected
+        ;; client kills Emacs with SIGPIPE in batch mode
+        (cl-letf (((symbol-function 'process-send-string)
+                   (lambda (&rest _)
+                     (signal 'file-error '("Writing to process" "Connection reset by peer")))))
+          (should-not (http-server-ws-send server-conn 'text "x")))
+        (should-not (http-server-ws-ping server-conn))
+        (hst-wait-for (hst-ws-events events 'close))
+        (accept-process-output nil 0.1)
+        (should (equal (hst-ws-events events 'close) '((1006 ""))))))))
 
 (ert-deftest http-server-ws-send-after-server-stop ()
-  "Sending after `http-server-stop' blames the server instead of the client."
+  "Sending returns nil after `http-server-stop'."
   (hst-with-recording-ws-server server events
     (hst-with-raw-connection conn server
       (hst-ws-raw-upgrade conn)
       (hst-wait-for (hst-ws-events events 'open))
       (let ((server-conn (caar (hst-ws-events events 'open))))
         (http-server-stop server)
-        (dolist (send (list (lambda () (http-server-ws-send server-conn 'text "x"))
-                            (lambda () (http-server-ws-ping server-conn))))
-          (should (eq (car (should-error (funcall send))) 'http-server-error)))))))
+        (should-not (http-server-ws-send server-conn 'text "x"))
+        (should-not (http-server-ws-ping server-conn))))))
 
 (ert-deftest http-server-ws-close-rejects-long-reason ()
   "An overlong close reason signals an error and leaves the connection open."

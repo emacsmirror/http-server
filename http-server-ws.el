@@ -38,6 +38,11 @@
 ;;   `http-server-ws-close'           -- Initiate a clean close handshake
 ;;
 ;; See RFC 6455 for the complete WebSocket specification.
+;;
+;; In general, WebSockets try to stay close to the browser behavior:
+;; - sending messages or pings on a closing WebSocket does not error
+;;   to simplify handler code, which would otherwise have to worry
+;;   about the connection closing while sending.
 
 ;;; Code:
 
@@ -266,13 +271,6 @@ generalized variable."
 ;;   first and only then sends the final close frame, calls :on-close
 ;;   and closes the TCP connection, because a send that blocks on a
 ;;   full socket buffer can run the filter and the sentinel.
-;;
-;; :close-requested is t once `http-server-ws-close' has been called
-;; to distinguish sending on a lost connection from sending on a
-;; closed (by the server) connection.
-;;
-;; :server-closed is t if the server closed the connection for a reason
-;; unrelated to the WebSocket, for example `http-server-stop'.
 
 (defun http-server-ws--install (proc properties)
   "Switch PROC to WebSocket mode using callbacks from PROPERTIES."
@@ -283,8 +281,6 @@ generalized variable."
                      :on-ping         (plist-get properties :on-ping)
                      :on-pong         (plist-get properties :on-pong)
                      :state           'open
-                     :close-requested nil
-                     :server-closed   nil
                      :fragments       nil
                      :fragment-type   nil))
 
@@ -431,6 +427,21 @@ Server frames are NOT masked per RFC 6455 §5.1."
     (concat header payload)))
 
 ;;; §6: Sending and Receiving Data
+
+(defun http-server-ws--send-frame (proc frame)
+  "Send FRAME on PROC.
+
+Return t if successful and nil if the client or the server has already
+closed the connection."
+  (condition-case err
+      (progn
+        (http-server--process-send-string proc frame)
+        t)
+    (http-server-error
+     (http-server--log proc
+       (debug (format "Discarded frame: %s"
+                      (http-server--log-escape (error-message-string err)))))
+     nil)))
 
 (defun http-server-ws--handle-error (proc err)
   "Log error ERR in the filter or sentinel of PROC and fail the connection."
@@ -584,9 +595,7 @@ and fail the connection otherwise."
                (http-server--prefix-lines
                 "< "
                 (concat "\n" (http-server--log-fill (http-server--log-escape payload)))))))
-    ;; Ignore if the client or the server has closed the connection
-    (ignore-error http-server-error
-      (http-server--process-send-string proc (http-server-ws--build-frame #xA payload)))
+    (http-server-ws--send-frame proc (http-server-ws--build-frame #xA payload))
     ;; Don't deliver pings when the socket is closing
     (when (and on-ping (eq (http-server-ws--get proc :state) 'open))
       (funcall on-ping proc payload))))
@@ -610,13 +619,6 @@ Without CODE, build a close frame without a payload.  Signal
                    (encode-coding-string (or reason "") 'utf-8-unix))
          "")))
 
-(defun http-server-ws--send-close-frame (proc frame)
-  "Send the close FRAME on PROC.
-
-Ignore if the client or the server has already closed the connection."
-  (ignore-error http-server-error
-    (http-server--process-send-string proc frame)))
-
 (cl-defun http-server-ws--finish (proc code reason &key (send-reason t))
   "Close the WebSocket connection PROC with close CODE and REASON.
 
@@ -631,7 +633,7 @@ closed."
           ;; RFC 6455 §7.4.1: 1005 and 1006 must not be sent in a close
           ;; frame
           (when (and (eq state 'open) (/= code 1006))
-            (http-server-ws--send-close-frame
+            (http-server-ws--send-frame
              proc (if (= code 1005)
                       (http-server-ws--close-frame)
                     (http-server-ws--close-frame code (when send-reason reason)))))
@@ -665,38 +667,21 @@ client, so call :on-close with code 1006 (abnormal closure)."
       (unless (eq (http-server-ws--get proc :state) 'closed)
         ;; RFC 6455 §7.1.5: Without a close frame from the client, the
         ;; close code is 1006, even if the server has sent a close frame
-        (let ((server-closed (http-server--get proc :closed-by-server)))
-          (setf (http-server-ws--get proc :server-closed) server-closed)
-          (http-server--log proc
-            (info (if server-closed
-                      "Connection closed by the server without closing handshake (1006)"
-                    "Abnormal closure (1006)")))))
+        (http-server--log proc
+          (info (if (http-server--get proc :closed-by-server)
+                    "Connection closed by the server without closing handshake (1006)"
+                  "Abnormal closure (1006)"))))
       (http-server-ws--finish proc 1006 ""))))
 
 ;;; Public API
 
 (defun http-server-ws--check-open (conn action)
-  "Signal an error if ACTION is not possible on WebSocket connection CONN.
-
-Signal `http-server-ws-error' after `http-server-ws-close', because that
-is a bug in the WebSocket handlers, `http-server-error' if the server
-has closed the connection, for example because of `http-server-stop', and
-`http-server-client-disconnected' if the client has disconnected or the
-connection failed."
-  (unless (eq (http-server-ws--get conn :state) 'open)
-    (cond
-     ((http-server-ws--get conn :close-requested)
-      (let ((message (format "Cannot %s after http-server-ws-close." action)))
+  "Return t if ACTION is possible on WebSocket connection CONN."
+  (or (eq (http-server-ws--get conn :state) 'open)
+      (progn
         (http-server--log conn
-          (error message))
-        (signal 'http-server-ws-error (list message))))
-     ((http-server-ws--get conn :server-closed)
-      (http-server--signal-server-closed))
-     (t
-      (http-server--log conn
-        (debug (format "Cannot %s because the client disconnected or the connection failed"
-                       action)))
-      (http-server--signal-client-disconnected conn)))))
+          (debug (format "Ignoring %s on closed WebSocket connection" action)))
+        nil)))
 
 (defun http-server-ws-send (conn type message)
   "Send MESSAGE over WebSocket connection CONN.
@@ -705,22 +690,20 @@ TYPE is \\='text or \\='binary.  For text frames, MESSAGE is a multibyte
 string that will be UTF-8 encoded.  For binary frames, a unibyte MESSAGE
 is sent as-is and a multibyte MESSAGE encoded as UTF-8.
 
-Signal `http-server-client-disconnected' if the client has disconnected
-or the connection was closed because of an error, `http-server-error' if
-the server has closed it, for example because of `http-server-stop', and
-`http-server-ws-error' after `http-server-ws-close'."
-  (http-server-ws--check-open conn "send")
-  (let* ((text-p (eq type 'text))
-         (opcode (if text-p #x1 #x2))
-         (payload (if text-p
-                      (encode-coding-string message 'utf-8-unix)
-                    (http-server--maybe-encode-utf-8 message))))
-    (http-server--log conn
-      (debug (format "WS %s (%d bytes)" type (length payload)))
-      (trace (http-server--prefix-lines
-              "< "
-              (concat "\n" (http-server--log-fill (http-server--log-escape payload))))))
-    (http-server--process-send-string conn (http-server-ws--build-frame opcode payload))))
+Return t if MESSAGE was sent (not delivered) and nil if it was discarded
+because the connection is closing or closed for any reason."
+  (when (http-server-ws--check-open conn "send")
+    (let* ((text-p (eq type 'text))
+           (opcode (if text-p #x1 #x2))
+           (payload (if text-p
+                        (encode-coding-string message 'utf-8-unix)
+                      (http-server--maybe-encode-utf-8 message))))
+      (http-server--log conn
+        (debug (format "WS %s (%d bytes)" type (length payload)))
+        (trace (http-server--prefix-lines
+                "< "
+                (concat "\n" (http-server--log-fill (http-server--log-escape payload))))))
+      (http-server-ws--send-frame conn (http-server-ws--build-frame opcode payload)))))
 
 (cl-defun http-server-ws-ping (conn &optional (payload ""))
   "Send a ping frame over WebSocket connection CONN with optional PAYLOAD.
@@ -728,19 +711,17 @@ the server has closed it, for example because of `http-server-stop', and
 A unibyte PAYLOAD is sent as-is and a multibyte PAYLOAD encoded as
 UTF-8.  Signal `http-server-ws-error' if it is longer than 125 bytes.
 
-Signal `http-server-client-disconnected' if the client has disconnected
-or the connection was closed because of an error, `http-server-error' if
-the server has closed it, for example because of `http-server-stop', and
-`http-server-ws-error' after `http-server-ws-close'."
-  (http-server-ws--check-open conn "ping")
-  (setq payload (http-server--maybe-encode-utf-8 payload))
-  (http-server--log conn
-    (debug (format "Ping (%d bytes)" (length payload)))
-    (trace (when (length> payload 0)
-             (http-server--prefix-lines
-              "< "
-              (concat "\n" (http-server--log-fill (http-server--log-escape payload)))))))
-  (http-server--process-send-string conn (http-server-ws--build-frame #x9 payload)))
+Return t if the ping was sent and nil if it was discarded because the
+connection is closing or closed for any reason."
+  (when (http-server-ws--check-open conn "ping")
+    (setq payload (http-server--maybe-encode-utf-8 payload))
+    (http-server--log conn
+      (debug (format "Ping (%d bytes)" (length payload)))
+      (trace (when (length> payload 0)
+               (http-server--prefix-lines
+                "< "
+                (concat "\n" (http-server--log-fill (http-server--log-escape payload)))))))
+    (http-server-ws--send-frame conn (http-server-ws--build-frame #x9 payload))))
 
 (cl-defun http-server-ws-close (conn &optional (code 1000) (reason ""))
   "Initiate the closing handshake on WebSocket connection CONN.
@@ -756,9 +737,8 @@ meantime do not call :on-message, :on-ping and :on-pong anymore."
     (let ((frame (http-server-ws--close-frame code reason)))
       (http-server--log conn
         (info (format "Close: %d %s" code (http-server--log-escape reason))))
-      (setf (http-server-ws--get conn :state) 'closing
-            (http-server-ws--get conn :close-requested) t)
-      (http-server-ws--send-close-frame conn frame))))
+      (setf (http-server-ws--get conn :state) 'closing)
+      (http-server-ws--send-frame conn frame))))
 
 (provide 'http-server-ws)
 ;;; http-server-ws.el ends here

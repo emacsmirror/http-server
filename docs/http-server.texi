@@ -393,7 +393,7 @@ An alist of @code{(CODE . PHRASE)} with the known HTTP status codes as integers 
 @cindex client disconnection
 @cindex http-server-client-disconnected
 
-When a client disconnects while the server is sending a response or streaming chunks@comma{} the send functions signal @code{http-server-client-disconnected}@comma{} a child of @code{http-server-error}. This applies to SEND-RESPONSE in asynchronous request handlers@comma{} SEND-CHUNK in streaming body functions and the WebSocket send functions.
+When a client disconnects while the server is sending a response or streaming chunks@comma{} the send functions signal @code{http-server-client-disconnected}@comma{} a child of @code{http-server-error}. This applies to SEND-RESPONSE in asynchronous request handlers and SEND-CHUNK in streaming body functions. The WebSocket functions return @code{nil} instead@comma{} see @ref{Sending data}.
 
 Because TCP disconnection is asynchronous@comma{} there is an inherent race between any liveness check and the actual send. Even if the connection appears open@comma{} the client may disconnect before the data reaches the socket. Therefore@comma{} code that holds long-lived references to send functions should always handle @code{http-server-client-disconnected}.
 
@@ -496,6 +496,14 @@ Called after the library automatically sends a Pong in response to a client Ping
 Called when a Pong frame arrives@comma{} for example in response to a server-initiated @code{http-server-ws-ping}. PAYLOAD is a unibyte string.
 @end table
 
+Generally@comma{} WebSockets can signal the following errors:
+
+@table @asis
+@item Error: http-server-ws-error
+@vindex http-server-ws-error
+Signaled for incorrect use of the WebSocket functions@comma{} for example a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+@end table
+
 @menu
 * Sending data::
 @end menu
@@ -510,24 +518,16 @@ Called when a Pong frame arrives@comma{} for example in response to a server-ini
 In addition to reacting to incoming messages@comma{} the server can act on WebSocket connections in three ways: it can send UTF-8 text or binary data@comma{} it can send a ping to check if the client is still available and it can close the connection.
 
 @defun http-server-ws-send conn type message
-Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames@comma{} a unibyte MESSAGE is sent as-is@comma{} while a multibyte MESSAGE is encoded as UTF-8. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@. See below for the errors if the connection has closed otherwise.
+Send MESSAGE over WebSocket connection CONN@. TYPE is @code{'text} or @code{'binary}. For text frames@comma{} MESSAGE is a multibyte string that will be UTF-8 encoded. For binary frames@comma{} a unibyte MESSAGE is sent as-is@comma{} while a multibyte MESSAGE is encoded as UTF-8. Returns @code{nil} and drops the message@comma{} if the connection is closing or closed. Returns @code{t} if the message was handed off to the network stack.
 @end defun
 
 @defun http-server-ws-ping conn &optional payload
-Send a Ping frame on CONN@. PAYLOAD is an optional string of at most 125 bytes. A unibyte PAYLOAD is sent as-is@comma{} while a multibyte PAYLOAD is encoded as UTF-8. If @code{:on-pong} is set@comma{} it will be called when the client's Pong arrives. Signals @code{http-server-ws-error} if @code{http-server-ws-close} has already been called on CONN@. See below for the errors if the connection has closed otherwise.
+Send a Ping frame on CONN@. PAYLOAD is an optional string of at most 125 bytes. A unibyte PAYLOAD is sent as-is@comma{} while a multibyte PAYLOAD is encoded as UTF-8. If @code{:on-pong} is set@comma{} it will be called when the client's Pong arrives. Returns @code{nil} and drops the ping@comma{} if the connection is closing or closed. Returns @code{t} if the ping was handed off to the network stack.
 @end defun
 
 @defun http-server-ws-close conn &optional code reason
 Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. Messages@comma{} pings and pongs that arrive in the meantime do not call @code{:on-message}@comma{} @code{:on-ping} and @code{:on-pong} anymore. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
 @end defun
-
-@code{http-server-ws-send} and @code{http-server-ws-ping} signal @code{http-server-client-disconnected} if the client has disconnected@comma{} for example due to a timeout@comma{} or the connection was closed because of an error. See @ref{Client Disconnection}. If the server has closed the connection@comma{} for example because of @code{http-server-stop}@comma{} they signal @code{http-server-error} instead.
-
-@table @asis
-@item Error: http-server-ws-error
-@vindex http-server-ws-error
-Signaled for incorrect use of the WebSocket functions: sending a message or ping after @code{http-server-ws-close}@comma{} a ping payload or close reason that is too long@comma{} or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
-@end table
 
 @node Examples
 @chapter Examples
