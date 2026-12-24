@@ -90,6 +90,12 @@ Killing the log buffer deletes the server process and now also closes its connec
 Responses with a 1xx status other than =101 Switching Protocols= from ~:on-upgrade~ are now an error and send =500 Internal Server Error=, because they would finalize the exchange with an interim response.
 *** HTTP/1.0 requests get 505 error code
 HTTP/1.0 requests now get =505 HTTP Version Not Supported= instead of the previous =400 Bad Request=.
+*** Reject bodies in 205 responses
+A =205 Reset Content= response with a body is now an error and sends =500 Internal Server Error=, like for 204 and 304.
+*** No =keep-alive= in responses that close the connection
+If the connection closes after a response, a =keep-alive= option in its =Connection= header is dropped instead of being sent alongside =close=.
+*** HTTP name in requests is case-sensitive
+Requests with a lowercase HTTP name such as =GET / http/1.1= now get =400 Bad Request=.
 * 0.2.0 - 2026-11-25
 ** Added
 *** Persistent connections

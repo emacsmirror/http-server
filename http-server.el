@@ -1053,7 +1053,9 @@ body.
 Parsing starts at (point-min) and resumes where it left off after an
 \\='incomplete parse, when more content has been appended to the buffer.
 After a successful parse, the next one will start at (point-min) again."
-  (let* ((state (or http-server--parse-state
+  (let* (;; RFC 9112 §2.3: The HTTP name is case-sensitive
+         (case-fold-search nil)
+         (state (or http-server--parse-state
                     (setq http-server--parse-state
                           (http-server--make-parse-state))))
          (result
@@ -1445,9 +1447,13 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
                       (or (http-server--exchange-close exchange)
                           (http-server--connection-close-p headers)))))
       ;; RFC 9112 §9.6: A server that closes the connection should send
-      ;; the close option
-      (when (and close (not (http-server--connection-close-p headers)))
-        (setq headers (cons '(Connection . "close") headers)))
+      ;; the close option, which contradicts keep-alive
+      (when close
+        (let ((options (seq-remove
+                        (lambda (option) (member-ignore-case option '("close" "keep-alive")))
+                        (http-server--header-tokens headers 'Connection))))
+          (setq headers (cons `(Connection . ,(string-join (cons "close" options) ", "))
+                              (assq-delete-all 'Connection headers)))))
       (setf (http-server--exchange-close exchange) close)
 
       ;; Interim responses would end the exchange before the final
@@ -1456,6 +1462,11 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
         (signal 'http-server-error
                 (list (format "Cannot send interim response %s" status-line))))
 
+      ;; RFC 9112 §6.3 & §15.3.6: These responses MUST not generate content.
+      (when (and body (memql status-code '(101 204 205 304)))
+        (signal 'http-server-error
+                (list (format "A %s response cannot have a body" status-line))))
+
       ;; Validate body and add implied headers
       (cond
        ;; RFC 9112 §6.3: These responses end after the header section.
@@ -1463,10 +1474,9 @@ See `http-server--send-response' for RESPONSE and UPGRADE."
        ;; and 204 responses, and in 304 responses it would have to
        ;; describe the selected representation instead of the empty
        ;; body.
-       ((memql status-code '(101 204 304))
-        (when body
-          (signal 'http-server-error
-                  (list (format "A %s response cannot have a body" status-line)))))
+       ;; RFC 9110 §15.3.6: 205 responses have no content, but unlike
+       ;; the others they need framing, i.e. Content-Length: 0
+       ((memql status-code '(101 204 304)))
        ((stringp body)
         (setq body (http-server--maybe-encode-utf-8 body))
         (setq headers (cons `(Content-Length . ,(number-to-string (length body))) headers)))

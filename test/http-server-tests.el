@@ -327,6 +327,10 @@ Accept: text/html\r
 \r
 ")))))
 
+(ert-deftest http-server-parse-lowercase-http-name-as-invalid ()
+  ;; RFC 9112 §2.3
+  (should (eq 'Bad-Request (car (hst-parse-request "GET / http/1.1\r\n\r\n")))))
+
 (ert-deftest http-server-parse-an-invalid-header-line ()
   "Parse an invalid header line."
   (should (eq 'Bad-Request (car (hst-parse-request "PATCH / HTTP/1.1\r
@@ -731,19 +735,25 @@ xyz\r
 
 (ert-deftest http-server-rejects-bodies-where-forbidden ()
   ;; RFC 9112 §6.3: 1xx, 204 and 304 responses end after the header section
+  ;; RFC 9110 §15.3.6: 205 responses have no content
   (hst-with-server server (hst-start
                            :on-request
                            (lambda (request)
                              (pcase (plist-get request :path)
                                ("/none" '(:status No-Content))
                                ("/string" '(:status No-Content :body "x"))
+                               ("/reset" '(:status Reset-Content))
+                               ("/reset-string" '(:status Reset-Content :body "x"))
                                ("/function" `(:status Not-Modified
                                                       :body ,(lambda (send-chunk)
                                                                (funcall send-chunk "x" :last t)))))))
     (hst-with-raw-connection conn server
       (should (= (hst-raw-status (hst-raw-get conn "/none")) 204))
+      (let ((response (hst-raw-get conn "/reset")))
+        (should (= (hst-raw-status response) 205))
+        (should (equal (hst-raw-header response "Content-Length") '("0"))))
       ;; Any body is an error, even an empty one
-      (dolist (path '("/string" "/function"))
+      (dolist (path '("/string" "/function" "/reset-string"))
         (should (= (hst-raw-status (hst-raw-get conn path)) 500))))))
 
 (ert-deftest http-server-rejects-unsupported-body-types ()
@@ -901,6 +911,21 @@ xyz\r
       (let ((response (hst-raw-get conn "/")))
         (should (equal (hst-raw-header response "Connection") '("close"))))
       (should (hst-raw-closed-p conn)))))
+
+(ert-deftest http-server-drops-keep-alive-when-closing-connection ()
+  (let (headers)
+    (hst-with-server server (hst-start :on-request (lambda (_request) `(:headers ,headers)))
+      (pcase-dolist (`(,values ,expected)
+                     '((("keep-alive") "close")
+                       (("Keep-Alive, X-Option") "close, X-Option")
+                       (("keep-alive" "X-Option, close") "close, X-Option")))
+        (ert-info ((format "Connection %S" values))
+          (setq headers (mapcar (lambda (value) (cons 'Connection value)) values))
+          (hst-with-raw-connection conn server
+            (let ((response (hst-raw-response
+                             conn (hst-raw-request "GET" "/" "Connection: close"))))
+              (should (equal (hst-raw-header response "Connection") (list expected))))
+            (should (hst-raw-closed-p conn))))))))
 
 (ert-deftest http-server-closes-connection-after-invalid-request ()
   (hst-with-server server (hst-start :on-request (lambda (_request) '(:status OK)))
