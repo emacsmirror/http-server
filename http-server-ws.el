@@ -123,12 +123,10 @@ the :protocols list on REQUEST or nil to decline subprotocol
 negotiation.  Any other value signals `http-server-ws-error' and sends
 500 Internal Server Error."
   (cl-check-type async boolean)
-  (unless (http-server--accepts-args-p on-websocket (if async 2 1))
-    (signal 'http-server-ws-error
-            (list (format (if async
-                              "Asynchronous ON-WEBSOCKET must accept 2 arguments, but its arity is %S"
-                            "Synchronous ON-WEBSOCKET must accept 1 argument, but its arity is %S.  Pass :async t for asynchronous handlers")
-                          (func-arity on-websocket)))))
+  (cl-check-type allowed-origins (or (member t) (satisfies http-server--string-list-p)))
+  (if async
+      (cl-check-type on-websocket (http-server--function-accepting 2))
+    (cl-check-type on-websocket (http-server--function-accepting 1)))
   (let ((on-websocket (if async
                           on-websocket
                         (lambda (request respond)
@@ -724,6 +722,7 @@ is sent as-is and a multibyte MESSAGE encoded as UTF-8.
 
 Return t if MESSAGE was sent (not delivered) and nil if it was discarded
 because the connection is closing or closed for any reason."
+  (cl-check-type type (member text binary))
   (when (http-server-ws--check-open conn "send")
     (let* ((text-p (eq type 'text))
            (opcode (if text-p #x1 #x2))

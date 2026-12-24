@@ -196,6 +196,10 @@ Their spelling cannot be changed with :extra-headers.")
   (defconst http-server--log-levels '(trace debug info warning error)
     "Possible log levels from most to least chatty."))
 
+(cl-deftype http-server--log-level ()
+  "One of `http-server--log-levels'."
+  `(member ,@http-server--log-levels))
+
 (defvar http-server-log-level 'info
   "Fallback log level if not set explicitly on a server.")
 
@@ -293,6 +297,21 @@ HANDLER is the symbol of the currently running function that a
      ;; Drop HANDLER and the lambda
      (backtrace-to-string (nthcdr 2 (backtrace-get-frames handler)))))))
 
+;;; Argument validation
+
+(defun http-server--string-list-p (value)
+  "Return non-nil if VALUE is a proper list of strings."
+  (and (proper-list-p value) (seq-every-p #'stringp value)))
+
+(defun http-server--accepts-args-p (function n)
+  "Return non-nil if FUNCTION can be called with N arguments."
+  (pcase-let ((`(,min . ,max) (func-arity function)))
+    (and (<= min n) (or (eq max 'many) (<= n max)))))
+
+(cl-deftype http-server--function-accepting (n)
+  "A function that can be called with N arguments."
+  `(and function (satisfies (lambda (f) (http-server--accepts-args-p f ,n)))))
+
 ;;; Server life cycle
 
 (cl-defstruct (http-server--exchange (:constructor http-server--make-exchange))
@@ -319,22 +338,14 @@ exactly once, now or at any later time.
 
 See `http-server-start' for REQUEST and RESPONSE."
   (cl-check-type async boolean)
-  (unless (http-server--accepts-args-p handler (if async 2 1))
-    (signal 'http-server-error
-            (list (format (if async
-                              "Asynchronous request handler must accept 2 arguments, but its arity is %S"
-                            "Synchronous request handler must accept 1 argument, but its arity is %S.  Pass :async t to `http-server-request-handler' for asynchronous handlers")
-                          (func-arity handler)))))
+  (if async
+      (cl-check-type handler (http-server--function-accepting 2))
+    (cl-check-type handler (http-server--function-accepting 1)))
   (http-server--make-request-handler
    (if async
        handler
      (lambda (request send-response)
        (funcall send-response (funcall handler request))))))
-
-(defun http-server--accepts-args-p (function n)
-  "Return non-nil if FUNCTION can be called with N arguments."
-  (pcase-let ((`(,min . ,max) (func-arity function)))
-    (and (<= min n) (or (eq max 'many) (<= n max)))))
 
 (cl-defun http-server-start
     (&key (name "http-server")
@@ -482,12 +493,15 @@ the header or a symbol or string to use as the header name.  The default
 is #\\='ignore, which drops all unknown headers.  Use #\\='identity to
 keep them as strings or #\\='downcase to keep them as lowercase strings
 for lookups with `assoc'."
-  (unless (or (null log-level) (memq log-level http-server--log-levels))
-    (signal 'http-server-error (list (format "Unknown log level %s" log-level))))
+  (cl-check-type name string)
+  (cl-check-type host (or string (member nil local)))
+  (cl-check-type port (or string (member t) (integer 0 65535)))
   (cl-check-type server-name (or null string))
-  (unless (or (eq allowed-hosts t)
-              (and (proper-list-p allowed-hosts) (seq-every-p #'stringp allowed-hosts)))
-    (signal 'wrong-type-argument (list "t or a list of strings" allowed-hosts)))
+  (cl-check-type allowed-hosts (or (member t) (satisfies http-server--string-list-p)))
+  (cl-check-type on-upgrade (or null (http-server--function-accepting 3)))
+  (cl-check-type log-buffer (or null (satisfies buffer-live-p)))
+  (cl-check-type log-level (or null http-server--log-level))
+  (cl-check-type unknown-header-function (http-server--function-accepting 1))
   (let* ((known-methods
           (let ((h (make-hash-table :test 'equal
                                     :size (+ (length http-server-methods)
@@ -504,13 +518,13 @@ for lookups with `assoc'."
               (puthash (downcase (symbol-name name)) name h))
             (dolist (name extra-headers)
               (unless (string-match-p http-server--field-name-regexp (symbol-name name))
-                (signal 'http-server-error (list (format "Invalid extra header %S" name))))
+                (signal 'wrong-type-argument (list "valid header name" name)))
               (let* ((key (downcase (symbol-name name)))
                      (known (gethash key h name)))
                 ;; Only one of the symbols could ever be in a request
                 (unless (eq known name)
-                  (signal 'http-server-error
-                          (list (format "Extra header %s clashes with %s" name known))))
+                  (signal 'wrong-type-argument
+                          (list (format "header name that does not clash with %s" known) name)))
                 (puthash key name h)))
             ;; Extra headers take precedence, so that additions to
             ;; `http-server-headers' do not break existing users
@@ -536,10 +550,6 @@ for lookups with `assoc'."
                            (if (http-server--request-handler-p on-request)
                                on-request
                              (http-server-request-handler on-request)))))
-         (_ (unless (or (null on-upgrade) (http-server--accepts-args-p on-upgrade 3))
-              (signal 'http-server-error
-                      (list (format "ON-UPGRADE must accept 3 arguments, but its arity is %S"
-                                    (func-arity on-upgrade))))))
          (server (make-network-process
                   :name name
                   :buffer nil

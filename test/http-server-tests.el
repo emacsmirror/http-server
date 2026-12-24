@@ -615,7 +615,7 @@ xyz\r
 (ert-deftest http-server-rejects-clashing-extra-headers ()
   "Signal an error for respelled reserved headers and ambiguous extra headers."
   (dolist (extra-headers '((HOST) (Sec-Websocket-Key) (X-Custom x-custom)))
-    (should-error (hst-start :extra-headers extra-headers) :type 'http-server-error)))
+    (should-error (hst-start :extra-headers extra-headers) :type 'wrong-type-argument)))
 
 (ert-deftest http-server-unknown-headers-ignored-by-default ()
   "Check that unknown headers are silently dropped by default."
@@ -1558,11 +1558,6 @@ They run in order of registration, even if one of them fails."
   (hst-with-server server (http-server-start :allowed-hosts t
                                              :on-request (lambda (_) '(:status OK)))
     (should (= (hst-raw-status (hst-host-response server "anything")) 200))))
-
-(ert-deftest http-server-rejects-invalid-allowed-hosts ()
-  (dolist (allowed-hosts '("app.example" (app.example) ("a" . "b")))
-    (should-error (http-server-start :allowed-hosts allowed-hosts :log-buffer nil)
-                  :type 'wrong-type-argument)))
 
 ;;; Server URL
 

@@ -134,7 +134,7 @@ Signals from asynchronous callbacks, such as timers or process filters, must be 
 - Error: http-server-error ::
 
   #+vindex: http-server-error
-  The parent of all errors defined by http-server. Signaled directly for invalid arguments, invalid responses and attempts to send data after the server has closed the connection or the response has been finalized. Parent type: ~error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
+  The parent of all errors defined by http-server. Signaled directly for invalid responses and attempts to send data after the server has closed the connection or the response has been finalized. Parent type: ~error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
 
 - Error: http-server-bad-request ::
 
@@ -396,7 +396,7 @@ Generally, WebSockets can signal the following errors:
 - Error: http-server-ws-error ::
 
   #+vindex: http-server-ws-error
-  Signaled for incorrect use of the WebSocket functions, for example an invalid close code, a ping payload or close reason that is too long, a ~:protocol~ that the client did not offer or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
+  Signaled for incorrect use of the WebSocket functions, for example an invalid close code, a ping payload or close reason that is too long or a ~:protocol~ that the client did not offer. Arguments of the wrong type signal ~wrong-type-argument~ instead. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
 
 ** Sending data
 #+cindex: sending WebSocket messages

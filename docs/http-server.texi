@@ -222,7 +222,7 @@ Signals from asynchronous callbacks@comma{} such as timers or process filters@co
 @table @asis
 @item Error: http-server-error
 @vindex http-server-error
-The parent of all errors defined by http-server. Signaled directly for invalid arguments@comma{} invalid responses and attempts to send data after the server has closed the connection or the response has been finalized. Parent type: @code{error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+The parent of all errors defined by http-server. Signaled directly for invalid responses and attempts to send data after the server has closed the connection or the response has been finalized. Parent type: @code{error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
 
 @item Error: http-server-bad-request
 @vindex http-server-bad-request
@@ -501,7 +501,7 @@ Generally@comma{} WebSockets can signal the following errors:
 @table @asis
 @item Error: http-server-ws-error
 @vindex http-server-ws-error
-Signaled for incorrect use of the WebSocket functions@comma{} for example an invalid close code@comma{} a ping payload or close reason that is too long@comma{} a @code{:protocol} that the client did not offer or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+Signaled for incorrect use of the WebSocket functions@comma{} for example an invalid close code@comma{} a ping payload or close reason that is too long or a @code{:protocol} that the client did not offer. Arguments of the wrong type signal @code{wrong-type-argument} instead. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
 @end table
 
 @menu
