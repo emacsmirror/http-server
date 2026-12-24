@@ -571,11 +571,7 @@ and fail the connection otherwise."
        (let ((code (logior (ash (aref payload 0) 8) (aref payload 1)))
              (reason (http-server--decode-utf-8 (substring payload 2))))
          (cond
-          ;; RFC 6455 §7.4.1 and §7.4.2, and the IANA WebSocket Close Code
-          ;; Number Registry, which adds 1012-1014: 1004 is reserved, 1005,
-          ;; 1006 and 1015 must not be sent, 1016-2999 are unassigned, and
-          ;; 3000-4999 are for libraries, applications and private use.
-          ((not (or (<= 1000 code 1003) (<= 1007 code 1014) (<= 3000 code 4999)))
+          ((not (http-server-ws--valid-close-code-p code))
            (http-server-ws--fail proc 1002 (format "Invalid close code %d" code)))
           ((not reason)
            ;; RFC 6455 §8.1
@@ -607,6 +603,16 @@ and fail the connection otherwise."
     (funcall on-pong proc (plist-get frame :payload))))
 
 ;;; §7: Closing the Connection
+
+(defun http-server-ws--valid-close-code-p (code)
+  "Return non-nil if CODE is allowed in a close frame.
+
+See RFC 6455 §7.4.1 and §7.4.2, and the IANA WebSocket Close Code Number
+Registry, which adds 1012-1014: 1004 is reserved, 1005, 1006 and 1015
+must not be sent, 1016-2999 are unassigned, and 3000-4999 are for
+libraries, applications and private use."
+  (and (integerp code)
+       (or (<= 1000 code 1003) (<= 1007 code 1014) (<= 3000 code 4999))))
 
 (defun http-server-ws--close-frame (&optional code reason)
   "Build a close frame with CODE and REASON.
@@ -726,14 +732,20 @@ connection is closing or closed for any reason."
 (cl-defun http-server-ws-close (conn &optional (code 1000) (reason ""))
   "Initiate the closing handshake on WebSocket connection CONN.
 
-CODE defaults to 1000 (normal closure).  REASON is an optional human-
-readable string of at most 123 bytes in UTF-8.  After sending the close
-frame the connection waits for the client's echoed close before the TCP
-connection is closed.  Messages, pings and pongs that arrive in the
-meantime do not call :on-message, :on-ping and :on-pong anymore."
+CODE defaults to 1000 (normal closure).  It must be a code that RFC 6455
+allows in close frames, for example 1001 (going away) or one from
+3000-4999 for libraries and applications.  REASON is an optional human-
+readable string of at most 123 bytes in UTF-8.  Signal
+`http-server-ws-error' if either is invalid.
+
+After sending the close frame the connection waits for the client's
+echoed close before the TCP connection is closed.  Messages, pings and
+pongs that arrive in the meantime do not call :on-message, :on-ping and
+:on-pong anymore."
   (when (eq (http-server-ws--get conn :state) 'open)
-    ;; Build the frame first, so that an overlong REASON signals an
-    ;; error before the state changes
+    ;; Validate CODE and REASON before the state changes
+    (unless (http-server-ws--valid-close-code-p code)
+      (signal 'http-server-ws-error (list (format "Invalid close code %S" code))))
     (let ((frame (http-server-ws--close-frame code reason)))
       (http-server--log conn
         (info (format "Close: %d %s" code (http-server--log-escape reason))))

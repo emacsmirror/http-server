@@ -396,7 +396,7 @@ Generally, WebSockets can signal the following errors:
 - Error: http-server-ws-error ::
 
   #+vindex: http-server-ws-error
-  Signaled for incorrect use of the WebSocket functions, for example a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
+  Signaled for incorrect use of the WebSocket functions, for example an invalid close code, a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: ~http-server-error~. The signal data is a list ~(MESSAGE)~ where MESSAGE is a human-readable description.
 
 ** Sending data
 #+cindex: sending WebSocket messages
@@ -415,7 +415,7 @@ In addition to reacting to incoming messages, the server can act on WebSocket co
 
 - Function: http-server-ws-close conn &optional code reason ::
 
-  Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. Messages, pings and pongs that arrive in the meantime do not call ~:on-message~, ~:on-ping~ and ~:on-pong~ anymore. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
+  Initiate the WebSocket closing handshake on CONN. CODE is an integer status code (defaults to ~1000~). It must be a code that RFC 6455 allows in Close frames, for example ~1001~ (going away) or one from 3000-4999 for libraries and applications. REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame, the TCP connection is closed and ~:on-close~ is called with the client's code. Messages, pings and pongs that arrive in the meantime do not call ~:on-message~, ~:on-ping~ and ~:on-pong~ anymore. If the client disconnects without responding, ~:on-close~ is called with ~1006~.
 
 * Examples
 

@@ -501,7 +501,7 @@ Generally@comma{} WebSockets can signal the following errors:
 @table @asis
 @item Error: http-server-ws-error
 @vindex http-server-ws-error
-Signaled for incorrect use of the WebSocket functions@comma{} for example a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
+Signaled for incorrect use of the WebSocket functions@comma{} for example an invalid close code@comma{} a ping payload or close reason that is too long or an ON-WEBSOCKET function that does not accept the expected number of arguments. Parent type: @code{http-server-error}. The signal data is a list @code{(MESSAGE)} where MESSAGE is a human-readable description.
 @end table
 
 @menu
@@ -526,7 +526,7 @@ Send a Ping frame on CONN@. PAYLOAD is an optional string of at most 125 bytes. 
 @end defun
 
 @defun http-server-ws-close conn &optional code reason
-Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. Messages@comma{} pings and pongs that arrive in the meantime do not call @code{:on-message}@comma{} @code{:on-ping} and @code{:on-pong} anymore. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
+Initiate the WebSocket closing handshake on CONN@. CODE is an integer status code (defaults to @code{1000}). It must be a code that RFC 6455 allows in Close frames@comma{} for example @code{1001} (going away) or one from 3000-4999 for libraries and applications. REASON is an optional string of at most 123 bytes in UTF-8. The library sends a Close frame; when the client responds with its own Close frame@comma{} the TCP connection is closed and @code{:on-close} is called with the client's code. Messages@comma{} pings and pongs that arrive in the meantime do not call @code{:on-message}@comma{} @code{:on-ping} and @code{:on-pong} anymore. If the client disconnects without responding@comma{} @code{:on-close} is called with @code{1006}.
 @end defun
 
 @node Examples

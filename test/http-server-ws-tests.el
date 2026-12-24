@@ -1041,6 +1041,21 @@ rejected request reaches the handler or gets a status other than 403."
         (hst-wait-for (length> (hst-raw-received conn 0) 0))
         (should (string-prefix-p (unibyte-string #x88 125) (hst-raw-received conn 0)))))))
 
+(ert-deftest http-server-ws-close-rejects-invalid-codes ()
+  "Codes that must not be sent signal an error and leave the connection open."
+  (hst-with-recording-ws-server server events
+    (hst-with-raw-connection conn server
+      (hst-ws-raw-upgrade conn)
+      (hst-wait-for (hst-ws-events events 'open))
+      (let ((server-conn (caar (hst-ws-events events 'open))))
+        (dolist (code '(999 1004 1005 1006 1015 1016 2999 5000 70000))
+          (should-error (http-server-ws-close server-conn code) :type 'http-server-ws-error))
+        (should (http-server-ws-send server-conn 'text "x"))
+        (http-server-ws-close server-conn 4999)
+        (hst-wait-for (length> (hst-raw-received conn 0) 6))
+        (should (equal (hst-raw-received conn 0)
+                       (unibyte-string #x81 1 ?x #x88 2 #x13 #x87)))))))
+
 (ert-deftest http-server-ws-on-close-on-server-stop ()
   ":on-close gets 1006 when the server stops, and the log blames the server."
   (let* ((close-calls nil)
